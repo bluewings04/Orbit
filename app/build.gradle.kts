@@ -48,6 +48,10 @@ android {
     buildTypes {
         // The app reads BuildConfig.GEMINI_API_KEY as a fallback when no key is entered in settings
         debug {
+            // A debug build is its own app (io.github.dinosaurmike.orbit.fork), so it installs next
+            // to the published Orbit instead of replacing it, and keeps its own settings, memories
+            // and FileProvider authority.
+            applicationIdSuffix = ".fork"
             // Test builds run from Android Studio use your own key from local.properties
             buildConfigField("String", "GEMINI_API_KEY", "\"${localProps.getProperty("GEMINI_API_KEY", "")}\"")
         }

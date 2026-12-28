@@ -1,0 +1,4 @@
+<resources>
+    <!-- Shown under the debug icon so it can be told apart from the published Orbit on the same phone -->
+    <string name="app_name">Orbit fork</string>
+</resources>
