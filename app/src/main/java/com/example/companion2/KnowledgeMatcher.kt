@@ -176,8 +176,9 @@ object KnowledgeMatcher {
                 val inBody = body.any { it.contains(word) }
                 if (!inTitle && !inKeywords && !inBody) continue
                 if (word in requiredSet) matchedRequired++
-                score += minOf(word.length, 4) + if (inTitle || inKeywords) 1.5 else 0.0
-                if (inBody && (inTitle || inKeywords)) score += 0.5
+                // A topic in the page's title counts most, then its keywords, then body mentions
+                score += minOf(word.length, 4) + if (inTitle) 2.0 else 0.0 +
+                    if (inKeywords) 1.0 else 0.0 + if (inBody) 0.5 else 0.0
             }
             if (matchedRequired == 0) continue
             val coverage = matchedRequired.toDouble() / required.size
@@ -267,49 +268,49 @@ val SAMPLE_GUIDE: List<KnowledgeEntry> = listOf(
     KnowledgeEntry(
         sourceId = "sample:hours",
         title = "운영시간",
-        body = "평일 오전 9시부터 오후 6시까지 운영합니다. 입장 마감은 오후 5시 30분입니다.",
-        keywords = "운영시간, 문 여는 시간, 오픈, 몇시까지, 평일, 마감"
+        body = "운영시간은 평일·주말 모두 오전 9시부터 오후 6시까지입니다. 입장 마감은 오후 5시 30분이며, 별도 휴게 시간 없이 상시 운영합니다. 안내데스크도 09:00~18:00에 운영합니다(휴무일 제외).",
+        keywords = "운영시간, 운영 시간, 몇 시까지, 언제 문 열어요, 문 여는 시간, 여는 시간, 닫는 시간, 문 닫는 시간, 문닫는시간, 오픈시간, 마감시간, 입장 마감, 9시, 18시"
     ),
     KnowledgeEntry(
         sourceId = "sample:location",
         title = "위치 및 입구",
-        body = "샘플 안내센터는 가상시 중앙로 100에 있습니다. 정문은 1층 로비로 이어지고, 동쪽 출입구에는 경사로가 있어 편하게 드나들 수 있습니다.",
-        keywords = "위치, 입구, 정문, 출입구, 오시는 길, 주소, 경사로"
+        body = "샘플 안내센터는 샘플시 샘플구 안내로 100에 있습니다. 정문(입구)은 1층 로비로 이어지며 바로 1층 안내데스크가 있습니다. 동쪽 출입구에는 경사로가 있어 휠체어와 유모차로도 편하게 들어올 수 있습니다.",
+        keywords = "위치, 입구, 정문, 오시는 길, 찾아오는 길, 어디, 동쪽 출입구, 경사로, 로비, 주소"
     ),
     KnowledgeEntry(
         sourceId = "sample:parking",
         title = "주차 안내",
-        body = "지상 1층 주차장에서 무료로 20면을 이용할 수 있습니다. 지하 주차장은 없습니다. 만차일 때는 인근 공영주차장을 이용해 주세요.",
-        keywords = "주차, 주차장, 차 댈 데, 무료, 20면, 만차, 공영주차장"
+        body = "지상 1층 주차장을 운영하며 주차 요금은 무료입니다. 주차 면수는 20면이고 지하 주차장은 없습니다. 만차일 때는 도보 약 5분 거리의 인근 공영주차장을 이용해 주세요.",
+        keywords = "주차, 주차장, 차 댈 데, 차 댈 곳, 주차 요금, 무료 주차, 주차 면수, 만차, 공영주차장, 지상 1층 주차장"
     ),
     KnowledgeEntry(
         sourceId = "sample:floors",
         title = "층수 안내",
-        body = "1층에는 안내데스크, 화장실, 엘리베이터가 있습니다. 2층에는 상담실과 열람실이, 3층에는 세미나실이 있습니다.",
-        keywords = "층수, 화장실, 엘리베이터, 엘베, 상담실, 열람실, 세미나실, 1층, 2층, 3층"
+        body = "건물은 총 3층입니다. 1층에는 안내데스크, 로비, 화장실, 엘리베이터가 있고 2층에는 상담실과 열람실, 3층에는 세미나실이 있습니다. 화장실은 1층 로비 안내데스크 오른쪽에 있고, 엘리베이터는 1층 로비 안내데스크 왼쪽에서 1층~3층 모두 운행합니다.",
+        keywords = "층수, 층별 안내, 몇 층, 몇층, 화장실, 엘베, 엘리베이터, 1층, 2층, 3층, 상담실, 열람실, 세미나실"
     ),
     KnowledgeEntry(
         sourceId = "sample:fees",
         title = "이용 요금",
-        body = "기본 관람과 시설 이용은 무료입니다. 일부 체험 프로그램은 사전 안내 후 유료로 운영합니다.",
-        keywords = "요금, 가격, 비용, 무료, 유료, 체험"
+        body = "기본 관람과 시설 이용은 무료입니다. 입장료와 이용료는 없습니다. 일부 체험 프로그램은 사전 안내 후 유료로 운영하며, 프로그램별 요금은 접수할 때 안내해 드립니다.",
+        keywords = "요금, 가격, 비용, 입장료, 이용료, 무료, 유료, 체험 프로그램, 얼마"
     ),
     KnowledgeEntry(
         sourceId = "sample:closed",
         title = "휴무일",
-        body = "매주 월요일과 법정 공휴일은 휴무입니다. 휴무일에는 문을 닫습니다.",
-        keywords = "휴무, 쉬는 날, 문닫는시간, 월요일, 공휴일"
+        body = "매주 월요일과 법정 공휴일은 휴무입니다. 쉬는 날에는 문을 닫습니다.",
+        keywords = "휴무, 휴무일, 쉬는 날, 문 닫는 날, 월요일, 법정 공휴일, 공휴일"
     ),
     KnowledgeEntry(
         sourceId = "sample:booking",
         title = "예약 안내",
-        body = "전화 또는 1층 안내데스크 방문으로 접수합니다. 온라인 예약은 지원하지 않습니다.",
-        keywords = "예약, 접수, 신청, 전화, 방문"
+        body = "전화 예약 또는 1층 안내데스크 방문으로 접수합니다. 온라인 예약은 지원하지 않습니다. 예약 접수는 안내데스크 운영 시간(09:00~18:00, 휴무일 제외)에 받습니다.",
+        keywords = "예약, 접수, 신청, 방문 접수, 전화 예약, 온라인 예약, 단체 예약"
     ),
     KnowledgeEntry(
         sourceId = "sample:emergency",
         title = "긴급 상황 안내",
-        body = "화재, 응급, 쓰러짐, 다침 같은 긴급 상황이 생기면 즉시 119에 신고하고 1층 안내데스크 담당자를 불러 주세요.",
-        keywords = "긴급, 화재, 응급, 119, 쓰러짐, 다침, 안전"
+        body = "화재(불이 났을 때), 응급, 쓰러짐, 다침 같은 긴급 상황이 생기면 다른 안내보다 먼저 즉시 119에 신고하고 1층 안내데스크 담당자를 불러 주세요. 대피가 필요하면 가까운 비상구로 이동한 뒤 119에 연락해 주세요.",
+        keywords = "긴급, 긴급 상황, 화재, 불, 불이 났어요, 응급, 쓰러짐, 다침, 119, 신고, 안내데스크 담당자, 비상구"
     )
 )
