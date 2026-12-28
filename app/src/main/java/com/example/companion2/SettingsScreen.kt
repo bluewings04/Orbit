@@ -151,6 +151,7 @@ fun SettingsScreen(
     gestures: Gestures,
     people: People,
     calendar: DayCalendar,
+    knowledge: KnowledgeStore,
     player: MusicControl,
     onHatch: () -> Unit,
     onTryMove: (IdleMove) -> Unit,
@@ -199,7 +200,7 @@ fun SettingsScreen(
                                 when (name) {
                                     "Orbit" -> OrbitPage(settings, mic, gemini, wake, life, sounds, weather, gestures, onHatch, onTryMove)
                                     "Music" -> MusicPage(settings, player)
-                                    "Privacy" -> PrivacyPage(settings, people, calendar)
+                                    "Privacy" -> PrivacyPage(settings, people, calendar, knowledge)
                                     else -> DevicePage(settings, gemini, heat, neck, desk, peers, player, onFindScreen)
                                 }
                             }

@@ -186,6 +186,8 @@ class GeminiLive(
     @Volatile var onMusic: ((String, JSONObject) -> String)? = null
     // Weather tools (get_weather, set_location): name + args → the answer, in words
     @Volatile var onWeather: ((String, JSONObject) -> String)? = null
+    // Guide lookup on this phone (search_knowledge): the question → the lookup's JSON answer
+    @Volatile var onKnowledgeSearch: ((String) -> String)? = null
 
     // Gives it a message mid-conversation (e.g. a reminder that's due). False if none is open.
     fun tell(text: String): Boolean {
@@ -695,6 +697,25 @@ class GeminiLive(
                 "Save the town or city they live in (for the weather), when they tell you. Include the " +
                     "state or country if they say it.",
                 JSONObject().put("town", JSONObject().put("type", "string").put("description", "e.g. \"Portland, Maine\"."))
+            )
+        )
+        // The facility's own guide pages kept on this phone: Gemini waits for the answer
+        functions.put(
+            blocking(
+                "search_knowledge",
+                "Look up the facility's own guide pages stored on this phone before answering anything " +
+                    "about them: opening hours, location, entrance, parking, floors, restroom, elevator, " +
+                    "fees, closed days, booking, or notices. Call it even when the person says only a " +
+                    "single short word (for example \"주차\", \"층수\", \"입구\", \"요금\", " +
+                    "\"휴무\", \"예약\", \"위치\") or a word that sounds misspoken. Use only what it " +
+                    "returns; never guess or search the web. If found is false, follow its instruction " +
+                    "exactly. In an emergency (fire, medical emergency, someone hurt) do not call it: tell " +
+                    "them to call 119 and the front desk right away.",
+                JSONObject().put(
+                    "query",
+                    JSONObject().put("type", "string")
+                        .put("description", "The question as the person said it, e.g. \"주차\" or \"화장실 몇 층\".")
+                )
             )
         )
         functions.put(
@@ -1329,18 +1350,21 @@ class GeminiLive(
                 lookAtScreen(webSocket, call)  // answers by itself once the picture is in
                 continue
             }
-            if (name in MUSIC_TOOLS || name in WEATHER_TOOLS) {
-                // Answered on its own thread (the internet can take a moment), then sent by itself
+            if (name in MUSIC_TOOLS || name in WEATHER_TOOLS || name in KNOWLEDGE_TOOLS) {
+                // Answered on its own thread (the internet or the guide store can take a moment), then sent by itself
                 thread(name = "slow-tool") {
                     val result = try {
-                        if (name in WEATHER_TOOLS) {
-                            onWeather?.invoke(name, args) ?: "Weather isn't available"
-                        } else {
-                            (onMusic?.invoke(name, args) ?: "Music isn't available") +
+                        when {
+                            name in KNOWLEDGE_TOOLS ->
+                                onKnowledgeSearch?.invoke(args.optString("query"))
+                                    ?: KnowledgeMatcher.formatResponse(emptyList())
+                            name in WEATHER_TOOLS -> onWeather?.invoke(name, args) ?: "Weather isn't available"
+                            else -> (onMusic?.invoke(name, args) ?: "Music isn't available") +
                                 " (Reply in a couple of words at most, or not at all.)"
                         }
                     } catch (e: Exception) {
-                        "That didn't work: ${e.message}"
+                        if (name in KNOWLEDGE_TOOLS) KnowledgeMatcher.formatResponse(emptyList())
+                        else "That didn't work: ${e.message}"
                     }
                     val answer = JSONObject()
                         .put("name", name)

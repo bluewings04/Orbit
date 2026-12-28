@@ -585,7 +585,7 @@ fun MusicPage(settings: Settings, player: MusicControl) {
 // ---- Privacy: what it sees and remembers ----
 
 @Composable
-fun PrivacyPage(settings: Settings, people: People, calendar: DayCalendar) {
+fun PrivacyPage(settings: Settings, people: People, calendar: DayCalendar, knowledge: KnowledgeStore) {
     val name = settings.companionName.ifBlank { "Orbit" }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         settings.calendarOn = ok
@@ -725,6 +725,26 @@ fun PrivacyPage(settings: Settings, people: People, calendar: DayCalendar) {
                 ConvoLog.clear()
                 shown = emptyList()
             }) { Text("Clear the log") }
+        }
+    }
+
+    // Guide pages on this phone, for search_knowledge (empty until pages are added)
+    var guideCount by remember { mutableStateOf(knowledge.entryCount()) }
+    MoreOptions("Guide lookup (on this phone)") {
+        Text(
+            if (guideCount == 0) "No guide pages saved yet. $name looks up answers only in pages stored here."
+            else "$guideCount guide entries are stored on this phone.",
+            color = Muted, fontSize = 14.sp
+        )
+        TextButton(onClick = {
+            knowledge.loadSampleFixture()
+            guideCount = knowledge.entryCount()
+        }) { Text("Load sample guide (test data)") }
+        if (guideCount > 0) {
+            TextButton(onClick = {
+                knowledge.purgeAll()
+                guideCount = knowledge.entryCount()
+            }) { Text("Clear the guide") }
         }
     }
 
