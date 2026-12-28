@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
+import androidx.core.database.sqlite.transaction
 
 // Guide pages ("Orbit_응대자료") kept in a small SQLite table on this phone. Android 9's built-in
 // SQLite has no FTS5 trigram tokenizer, so this uses a plain table and ranks matches in
@@ -73,13 +74,9 @@ class KnowledgeStore(context: Context) : SQLiteOpenHelper(context.applicationCon
                 put("updated_at", System.currentTimeMillis())
             }
             val db = writableDatabase
-            db.beginTransaction()
-            try {
-                db.delete(TABLE, "source_id = ?", arrayOf(id))
-                db.insertOrThrow(TABLE, null, values)
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
+            db.transaction {
+                delete(TABLE, "source_id = ?", arrayOf(id))
+                insertOrThrow(TABLE, null, values)
             }
             true
         } catch (e: Exception) {
