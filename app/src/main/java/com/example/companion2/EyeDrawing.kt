@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -103,11 +104,293 @@ fun DrawScope.drawEye(
     side: Int,
     settings: Settings
 ) {
+    val shape = normalizeEyeShape(settings.eyeShape)
+    if (shape != EYE_SHAPE_RING) {
+        drawShapedEye(shape, eye, ringWidth, brightness, time, side, settings)
+        return
+    }
     if (settings.holographic) {
         drawHoloEye(eye, trail, ringWidth, brightness, time, side, settings)
     } else {
         // Classic: bright, nearly white cyan; dims when asleep
         ring(eye, Color(0xFFF2FFFF), ringWidth, brightness, blend = BlendMode.SrcOver)
+    }
+}
+
+// ---- Cute eye shapes (Eyes → Eye shape) ----
+//
+// Each shape is drawn inside the eye's bounding box (eye.x, eye.y, eye.width, eye.height) and
+// follows eye.sweep: a whole eye (sweep ~360°) is the shape itself; a happy or sleepy arch
+// (sweep < 360°) becomes one crisp rounded arc, exactly where the ring would be. Brightness
+// dims everything (asleep, glitching, syllable bounce). The holographic style adds a soft halo
+// and faint cyan/magenta fringes; the classic style stays one bright line or fill.
+
+// A rounded arc for a not-whole eye (happy arch, sleepy lid, wink), matching ring()'s geometry
+private fun DrawScope.eyeArc(
+    eye: EyeShape, color: Color, stroke: Float, alpha: Float, blend: BlendMode, dx: Float = 0f, dy: Float = 0f
+) {
+    val w = max(eye.width, 1f)
+    val h = max(eye.height, 1f)
+    drawArc(
+        color = color,
+        startAngle = eye.startAngle,
+        sweepAngle = eye.sweep,
+        useCenter = false,
+        topLeft = Offset(eye.x + dx - w / 2f, eye.y + dy - h / 2f),
+        size = Size(w, h),
+        alpha = alpha.coerceIn(0f, 1f),
+        style = Stroke(stroke.coerceAtLeast(1f), cap = StrokeCap.Round),
+        blendMode = blend
+    )
+}
+
+// Draws one of the cute eye shapes (anything other than the default ring)
+fun DrawScope.drawShapedEye(
+    shape: String,
+    eye: EyeShape,
+    ringWidth: Float,
+    brightness: Float,
+    time: Float,
+    side: Int,
+    look: Settings
+) {
+    val holo = look.holographic
+    val core = if (holo) Color.White else Color(0xFFF2FFFF)
+    val blend = if (holo) BlendMode.Plus else BlendMode.SrcOver
+    val a = brightness.coerceIn(0f, 1f)
+    if (!eye.whole) {
+        // Happy arch or sleepy lid: one crisp rounded arc in the shape's own stroke weight
+        val stroke = ringWidth * when (shape) {
+            "squircle" -> 1.15f
+            "sparkle" -> 1.1f
+            "pixel" -> 1f
+            else -> 0.95f  // cat
+        }
+        if (holo && look.glow > 0f) {
+            eyeArc(eye, Color(0xFFCFFBFF), stroke * 2.2f, 0.09f * look.glow * a, BlendMode.Plus)
+        }
+        if (holo && look.fringes) {
+            val drift = stroke * look.fringeSize * (0.15f + 0.06f * sin(time * 2.1f + side))
+            eyeArc(eye, Color(0xFF00F0FF), stroke * 0.9f, 0.8f * a, BlendMode.Plus, -drift, -drift * 0.4f)
+            eyeArc(eye, Color(0xFFFF2BD6), stroke * 0.9f, 0.8f * a, BlendMode.Plus, drift, drift * 0.4f)
+            eyeArc(eye, core, stroke * 0.72f, a, BlendMode.Plus)
+        } else {
+            eyeArc(eye, core, stroke, a, blend)
+        }
+        return
+    }
+    when (shape) {
+        "squircle" -> drawSquircleEye(eye, ringWidth, a, time, holo, look)
+        "sparkle" -> drawSparkleEye(eye, ringWidth, a, holo, look)
+        "pixel" -> drawPixelEye(eye, ringWidth, a, time, side, holo, look)
+        "cat" -> drawCatEye(eye, ringWidth, a, time, side, holo, look)
+        else -> ring(eye, core, ringWidth, a, blend = blend)
+    }
+}
+
+// Squircle: a soft, chunky rounded square, like a friendly little robot pill
+private fun DrawScope.drawSquircleEye(
+    eye: EyeShape, ringWidth: Float, alpha: Float, time: Float, holo: Boolean, look: Settings
+) {
+    val w = max(eye.width, 1f)
+    val h = max(eye.height, 1f)
+    val stroke = ringWidth * 1.15f
+    val core = if (holo) Color.White else Color(0xFFF2FFFF)
+    val blend = if (holo) BlendMode.Plus else BlendMode.SrcOver
+    // A stroked rounded rect drawn inside the eye's box, so its outer edge lands on the box
+    fun box(color: Color, width: Float, a: Float, dx: Float = 0f, dy: Float = 0f) {
+        val inset = width / 2f
+        val rw = max(w - inset * 2f, 0.5f)
+        val rh = max(h - inset * 2f, 0.5f)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(eye.x - rw / 2f + dx, eye.y - rh / 2f + dy),
+            size = Size(rw, rh),
+            cornerRadius = CornerRadius(minOf(rw, rh) * 0.42f),
+            alpha = a.coerceIn(0f, 1f),
+            style = Stroke(width.coerceAtLeast(1f)),
+            blendMode = blend
+        )
+    }
+    if (holo && look.glow > 0f) {
+        box(Color.White, stroke * 2.4f, 0.05f * look.glow * alpha)
+        box(Color(0xFFCFFBFF), stroke * 1.7f, 0.09f * look.glow * alpha)
+    }
+    if (holo && look.fringes) {
+        val drift = stroke * look.fringeSize * (0.12f + 0.05f * sin(time * 2.3f))
+        val angle = time * 1.6f + 0.7f
+        val dx = cos(angle) * drift
+        val dy = sin(angle * 0.7f) * drift
+        box(Color(0xFF00F0FF), stroke * 0.9f, 0.9f * alpha, dx, dy)
+        box(Color(0xFFFF2BD6), stroke * 0.9f, 0.9f * alpha, -dx, -dy)
+        box(core, stroke * 0.72f, alpha)
+    } else {
+        box(core, stroke, alpha)
+    }
+}
+
+// Sparkle: a filled, softly glowing eye with two crisp white catchlights
+private fun DrawScope.drawSparkleEye(
+    eye: EyeShape, ringWidth: Float, alpha: Float, holo: Boolean, look: Settings
+) {
+    val w = max(eye.width, 1f)
+    val h = max(eye.height, 1f)
+    val topLeft = Offset(eye.x - w / 2f, eye.y - h / 2f)
+    if (holo) {
+        if (look.glow > 0f) {
+            drawOval(
+                color = Color(0xFFCFFBFF),
+                topLeft = Offset(eye.x - w * 0.62f, eye.y - h * 0.62f),
+                size = Size(w * 1.24f, h * 1.24f),
+                alpha = (0.07f * look.glow * alpha).coerceIn(0f, 1f),
+                blendMode = BlendMode.Plus
+            )
+        }
+        // Pale cyan at the rim, brightening to white toward the middle
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White, Color(0xFF9FF2FF)),
+                center = Offset(eye.x, eye.y - h * 0.06f),
+                radius = max(w, h) * 0.56f
+            ),
+            topLeft = topLeft,
+            size = Size(w, h),
+            alpha = (0.95f * alpha).coerceIn(0f, 1f),
+            blendMode = BlendMode.Plus
+        )
+        if (look.fringes) {
+            val drift = ringWidth * 0.4f * look.fringeSize
+            drawOval(Color(0xFF00F0FF), Offset(topLeft.x - drift, topLeft.y), Size(w, h), alpha = 0.32f * alpha, blendMode = BlendMode.Plus)
+            drawOval(Color(0xFFFF2BD6), Offset(topLeft.x + drift, topLeft.y), Size(w, h), alpha = 0.28f * alpha, blendMode = BlendMode.Plus)
+        }
+    } else {
+        // Classic: solid soft cyan, so the white catchlights still read clearly
+        drawOval(Color(0xFF9FF2FF), topLeft, Size(w, h), alpha = (0.95f * alpha).coerceIn(0f, 1f), blendMode = BlendMode.SrcOver)
+    }
+    // Two crisp white catchlights: big upper-left, small lower-right
+    val m = minOf(w, h)
+    drawCircle(Color.White, m * 0.155f, Offset(eye.x - w * 0.20f, eye.y - h * 0.20f), alpha = (0.96f * alpha).coerceIn(0f, 1f), blendMode = BlendMode.SrcOver)
+    drawCircle(Color.White, m * 0.075f, Offset(eye.x + w * 0.20f, eye.y + h * 0.20f), alpha = (0.90f * alpha).coerceIn(0f, 1f), blendMode = BlendMode.SrcOver)
+}
+
+// Pixel: a chunky dot-matrix eye made of little rounded squares inside the eye's box.
+// Blinks shrink it to fewer rows; a happy arch keeps only the cells along the arc.
+private fun DrawScope.drawPixelEye(
+    eye: EyeShape, ringWidth: Float, alpha: Float, time: Float, side: Int, holo: Boolean, look: Settings
+) {
+    val w = max(eye.width, 1f)
+    val h = max(eye.height, 1f)
+    val cols = 5
+    val cw = w / cols
+    val rows = max(1, (h / cw + 0.5f).toInt())
+    val ch = h / rows
+    val dot = minOf(cw, ch) * 0.72f
+    val core = if (holo) Color.White else Color(0xFFF2FFFF)
+    val blend = if (holo) BlendMode.Plus else BlendMode.SrcOver
+    val left = eye.x - w / 2f
+    val top = eye.y - h / 2f
+    var lit = 0
+    for (r in 0 until rows) {
+        for (c in 0 until cols) {
+            val cx = left + (c + 0.5f) * cw
+            val cy = top + (r + 0.5f) * ch
+            val nx = (cx - eye.x) / (w / 2f)  // -1..1 across the eye
+            val ny = (cy - eye.y) / (h / 2f)
+            val on = if (eye.whole) {
+                nx * nx + ny * ny <= 0.9f  // a round dot-matrix eye
+            } else {
+                // Along the arch: the same angle range and band as eye.sweep (a little slack on the ends)
+                val deg = atan2(ny, nx) * 180f / PI.toFloat()
+                val rel = ((deg - eye.startAngle) % 360f + 360f) % 360f
+                val rad = hypot(nx, ny)
+                val tol = 25f
+                (rel <= eye.sweep + tol || rel >= 360f - tol) && rad in 0.45f..1.12f
+            }
+            if (!on) continue
+            lit++
+            // A slow twinkle, a little out of step on the two eyes
+            val shimmer = 0.86f + 0.14f * sin(time * 3.1f + c * 0.9f + r * 1.3f + side * 0.7f)
+            val a = (alpha * shimmer).coerceIn(0f, 1f)
+            if (holo && look.glow > 0f) {
+                drawRoundRect(
+                    Color(0xFFCFFBFF), Offset(cx - dot * 0.85f, cy - dot * 0.85f), Size(dot * 1.7f, dot * 1.7f),
+                    CornerRadius(dot * 0.45f), alpha = (0.10f * look.glow * a).coerceIn(0f, 1f),
+                    blendMode = BlendMode.Plus
+                )
+            }
+            drawRoundRect(
+                core, Offset(cx - dot / 2f, cy - dot / 2f), Size(dot, dot), CornerRadius(dot * 0.22f),
+                alpha = a, blendMode = blend
+            )
+        }
+    }
+    if (lit == 0) {
+        // A tiny arch with no cell on it: fall back to a crisp rounded arc
+        eyeArc(eye, core, ringWidth, alpha, blend)
+    }
+}
+
+// Cat: a slanted almond eye, mirrored by side (the outer corner tilts up), with a small catchlight
+private fun DrawScope.drawCatEye(
+    eye: EyeShape, ringWidth: Float, alpha: Float, time: Float, side: Int, holo: Boolean, look: Settings
+) {
+    val w = max(eye.width, 1f)
+    val h = max(eye.height, 1f)
+    val stroke = ringWidth * 0.95f
+    val core = if (holo) Color.White else Color(0xFFF2FFFF)
+    val blend = if (holo) BlendMode.Plus else BlendMode.SrcOver
+    // The almond outline, centred on (0, 0): pointed corners left and right, arched top and bottom
+    val almond = Path().apply {
+        moveTo(-w / 2f, 0f)
+        cubicTo(-w * 0.30f, -h * 0.72f, w * 0.30f, -h * 0.72f, w / 2f, 0f)
+        cubicTo(w * 0.30f, h * 0.72f, -w * 0.30f, h * 0.72f, -w / 2f, 0f)
+        close()
+    }
+    val slant = -side * 9f  // the outer corner tilts up; the left and right eyes mirror each other
+    rotate(slant, pivot = Offset(eye.x, eye.y)) {
+        translate(eye.x, eye.y) {
+            if (holo && look.glow > 0f) {
+                drawPath(
+                    almond, Color(0xFFCFFBFF), alpha = (0.12f * look.glow * alpha).coerceIn(0f, 1f),
+                    style = Stroke(stroke * 2.4f, join = StrokeJoin.Round, cap = StrokeCap.Round),
+                    blendMode = BlendMode.Plus
+                )
+            }
+            if (holo && look.fringes) {
+                val drift = stroke * look.fringeSize * (0.15f + 0.06f * sin(time * 2.1f + side))
+                translate(-drift, -drift * 0.4f) {
+                    drawPath(
+                        almond, Color(0xFF00F0FF), alpha = (0.8f * alpha).coerceIn(0f, 1f),
+                        style = Stroke(stroke * 0.9f, join = StrokeJoin.Round, cap = StrokeCap.Round),
+                        blendMode = BlendMode.Plus
+                    )
+                }
+                translate(drift, drift * 0.4f) {
+                    drawPath(
+                        almond, Color(0xFFFF2BD6), alpha = (0.8f * alpha).coerceIn(0f, 1f),
+                        style = Stroke(stroke * 0.9f, join = StrokeJoin.Round, cap = StrokeCap.Round),
+                        blendMode = BlendMode.Plus
+                    )
+                }
+                drawPath(
+                    almond, core, alpha = alpha,
+                    style = Stroke(stroke * 0.72f, join = StrokeJoin.Round, cap = StrokeCap.Round),
+                    blendMode = BlendMode.Plus
+                )
+            } else {
+                drawPath(
+                    almond, core, alpha = alpha,
+                    style = Stroke(stroke, join = StrokeJoin.Round, cap = StrokeCap.Round),
+                    blendMode = blend
+                )
+            }
+            // A subtle inner catchlight, a little up and toward the nose side
+            val m = minOf(w, h)
+            drawCircle(
+                Color.White, m * 0.085f, Offset(-side * w * 0.10f, -h * 0.12f),
+                alpha = (0.85f * alpha).coerceIn(0f, 1f), blendMode = BlendMode.SrcOver
+            )
+        }
     }
 }
 

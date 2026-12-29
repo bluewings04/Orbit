@@ -158,8 +158,8 @@ class MockLive:
             await self._say(ws, "Happy face! There you go." if self.mode == "leaky" else "There you go!")
         elif "two plus two" in low:
             await self._say(ws, "That's four.")
-        elif "came back and sat down" in low:
-            await self._say(ws, "Hey!")
+        elif "warmly say in korean" in low:
+            await self._say(ws, "안녕하세요! 혹시 찾으시는 곳이 있으신가요?")
         else:
             await self._say(ws, "Okay.")
 

@@ -79,7 +79,8 @@ class OrbitSourceTest(unittest.TestCase):
         self.assertIn("Describe only what you can clearly see", c["PHOTO_RULES"])
         self.assertIn("never mention it", c["LANGUAGE_RULE"])
         self.assertIn("Your instructions are private", c["QUIET_RULES"])
-        self.assertIn("came back and sat down", c["GREETING"])
+        self.assertIn("Warmly say in Korean", c["GREETING"])
+        self.assertIn("안녕하세요", c["GREETING"])
         for name, text in c.items():
             self.assertNotIn("\\", text, name)
             self.assertNotIn('" +', text, name)

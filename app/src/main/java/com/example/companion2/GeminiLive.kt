@@ -417,7 +417,7 @@ class GeminiLive(
     private fun startReason(greet: String?, fromWakeWord: Boolean) = when {
         fromWakeWord -> "You said its name"
         greet == null -> "You tapped it"
-        greet.startsWith(GREETING.take(40)) -> "It saw you arrive and said hello"
+        greet.startsWith(GREETING_START) -> "It saw you arrive and said hello"
         else -> "It started by itself: ${greet.trim().removePrefix("(").take(120)}"
     }
 

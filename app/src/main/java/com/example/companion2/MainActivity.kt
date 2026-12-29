@@ -1234,11 +1234,12 @@ class MainActivity : ComponentActivity() {
         null
     }
 
-    // The arrival greeting: a quick hello, plus (now and then) a mention of today's homework,
-    // or (once a day, only if switched on) a glance at you and a kind word about something
+    // The arrival greeting: the Korean hello set in settings (default: "안녕하세요! 혹시 찾으시는
+    // 곳이 있으신가요?"), plus (now and then) a mention of today's homework, or (once a day, only
+    // if switched on) a glance at you and a kind word about something
     private fun greeting(): String {
         val today = LocalDate.now().toString()
-        var text = GREETING.removeSuffix(")")
+        var text = greetingPrompt(settings.greetingText).removeSuffix(")")
         // The first hello of the morning mentions the weather, in a sentence
         if (settings.weatherHello && settings.weatherTown.isNotBlank() && settings.lastWeatherHello != today &&
             LocalTime.now().hour in 5..11
