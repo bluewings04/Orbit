@@ -229,45 +229,78 @@ object KnowledgeMatcher {
     }
 }
 
-// An in-memory set of guide pages keyed by sourceId. KnowledgeStore keeps one in step with its
-// SQLite table, and the JVM tests use it directly (replace, purge, search) without Android.
+// An in-memory set of guide pages, keyed by id. One source (one file or sample page) can hold
+// several pages (a file's sections), all sharing the same sourceId. KnowledgeStore keeps this in
+// step with its SQLite table, and the JVM tests use it directly (replace, purge, search) without Android.
 class KnowledgeIndex {
-    private val bySource = LinkedHashMap<String, KnowledgeEntry>()
+    private val byId = LinkedHashMap<Long, KnowledgeEntry>()
     private var nextId = 1L
 
+    private fun removeSource(key: String) {
+        byId.values.removeAll { it.sourceId == key }
+    }
+
+    // A row read back from the database keeps its own id; a new page (id 0) replaces whatever was
+    // stored for its sourceId before
     @Synchronized
     fun upsert(entry: KnowledgeEntry) {
         val key = entry.sourceId.trim()
         if (key.isEmpty()) return
-        val stored = if (entry.id > 0) entry.copy(sourceId = key) else entry.copy(id = nextId++, sourceId = key)
-        if (stored.id >= nextId) nextId = stored.id + 1
-        bySource[key] = stored
+        if (entry.id > 0) {
+            val stored = entry.copy(sourceId = key)
+            byId[stored.id] = stored
+            if (stored.id >= nextId) nextId = stored.id + 1
+            return
+        }
+        removeSource(key)
+        val id = nextId++
+        byId[id] = entry.copy(id = id, sourceId = key)
     }
 
     // Same sourceId replaces the old page (a page that moved or was edited)
     @Synchronized
     fun replace(sourceId: String, title: String, body: String, keywords: String): KnowledgeEntry {
         val key = sourceId.trim()
-        val old = bySource[key]
+        val old = byId.values.firstOrNull { it.sourceId == key }
         val entry = KnowledgeEntry(id = old?.id ?: nextId++, sourceId = key, title = title, body = body, keywords = keywords)
-        if (key.isNotEmpty()) bySource[key] = entry
+        if (key.isNotEmpty()) {
+            removeSource(key)
+            byId[entry.id] = entry
+        }
         return entry
     }
 
-    // The page is gone from the index straight away (deleted or moved in the folder)
+    // One source's pages all at once: every old page of that source goes, the new ones take its place
     @Synchronized
-    fun purgeSource(sourceId: String): Boolean = bySource.remove(sourceId.trim()) != null
+    fun replaceAll(sourceId: String, pages: List<KnowledgeEntry>) {
+        val key = sourceId.trim()
+        if (key.isEmpty()) return
+        removeSource(key)
+        for (page in pages) {
+            val id = nextId++
+            byId[id] = page.copy(id = id, sourceId = key)
+        }
+    }
 
+    // The source's pages are gone from the index straight away (deleted or replaced)
     @Synchronized
-    fun purgeAll() {
-        bySource.clear()
+    fun purgeSource(sourceId: String): Boolean {
+        val key = sourceId.trim()
+        val before = byId.size
+        removeSource(key)
+        return byId.size < before
     }
 
     @Synchronized
-    fun entries(): List<KnowledgeEntry> = bySource.values.toList()
+    fun purgeAll() {
+        byId.clear()
+    }
 
     @Synchronized
-    fun count(): Int = bySource.size
+    fun entries(): List<KnowledgeEntry> = byId.values.toList()
+
+    @Synchronized
+    fun count(): Int = byId.size
 
     fun search(query: String, limit: Int = KnowledgeMatcher.DEFAULT_LIMIT): List<KnowledgeEntry> =
         KnowledgeMatcher.search(query, entries(), limit)

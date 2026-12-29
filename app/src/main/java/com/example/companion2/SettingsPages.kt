@@ -3,6 +3,8 @@ package com.example.companion2
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
@@ -44,7 +47,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.time.Instant
 
 // ---------------- The five settings pages ----------------
 //
@@ -730,20 +738,56 @@ fun PrivacyPage(settings: Settings, people: People, calendar: DayCalendar, knowl
 
     // Guide pages on this phone, for search_knowledge (empty until pages are added)
     var guideCount by remember { mutableIntStateOf(knowledge.entryCount()) }
+    var guideSources by remember { mutableStateOf(knowledge.listSources()) }
+    var guideNote by remember { mutableStateOf("") }
+    val guideContext = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Opened only when the person taps the button: nothing is read from the phone by itself
+    val pickGuideFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNullOrEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            // Reading files and writing the database happen off the main thread, so the screen stays smooth
+            val message = withContext(Dispatchers.IO) { importGuideFiles(guideContext, knowledge, uris) }
+            guideCount = knowledge.entryCount()
+            guideSources = knowledge.listSources()
+            guideNote = message
+        }
+    }
     MoreOptions("Guide lookup (on this phone)") {
         Text(
             if (guideCount == 0) "No guide pages saved yet. $name looks up answers only in pages stored here."
             else "$guideCount guide entries are stored on this phone.",
             color = Muted, fontSize = 14.sp
         )
+        OutlinedButton(onClick = {
+            pickGuideFiles.launch(arrayOf("text/markdown", "text/plain", "text/*"))
+        }) { Text("Import files (.md / .txt)") }
+        guideSources.filter { it.source.startsWith("file:") }.forEach { file ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(file.source.removePrefix("file:"), color = Ink, fontSize = 14.sp)
+                    Text(if (file.count == 1) "1 section" else "${file.count} sections", color = Muted, fontSize = 12.sp)
+                }
+                TextButton(onClick = {
+                    knowledge.purgeSource(file.source)
+                    guideCount = knowledge.entryCount()
+                    guideSources = knowledge.listSources()
+                    guideNote = ""
+                }) { Text("Remove") }
+            }
+        }
+        if (guideNote.isNotBlank()) Text(guideNote, color = Accent, fontSize = 13.sp)
         TextButton(onClick = {
             knowledge.loadSampleFixture()
             guideCount = knowledge.entryCount()
+            guideSources = knowledge.listSources()
         }) { Text("Load sample guide (test data)") }
         if (guideCount > 0) {
             TextButton(onClick = {
                 knowledge.purgeAll()
                 guideCount = knowledge.entryCount()
+                guideSources = knowledge.listSources()
+                guideNote = ""
             }) { Text("Clear the guide") }
         }
     }
@@ -1250,4 +1294,78 @@ fun LearnMyVoice(settings: Settings, wake: WakeWord, name: String) {
         }
     }
 }
+
+// ---- Importing guide files (.md / .txt) picked by the person from the phone ----
+
+// Reads at most this many bytes of a picked file (about 256 KB), so a huge file never fills the
+// phone's memory. KnowledgeImporter applies the same limit to the text.
+private const val MAX_GUIDE_FILE_BYTES = KnowledgeImporter.MAX_FILE_CHARS
+
+// The picked file's display name (never its path): from the content provider, or the last part of the URI
+private fun guideFileName(context: Context, uri: Uri): String {
+    var name = ""
+    try {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) name = cursor.getString(0) ?: ""
+        }
+    } catch (_: Exception) {
+        // Fall back to the URI below
+    }
+    if (name.isBlank()) name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "guide"
+    return name
+}
+
+// The file's text as UTF-8, or null when it can't be opened or read
+private fun readGuideFileText(context: Context, uri: Uri): String? = try {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        var total = 0
+        while (total < MAX_GUIDE_FILE_BYTES) {
+            val n = input.read(buffer, 0, minOf(buffer.size, MAX_GUIDE_FILE_BYTES - total))
+            if (n < 0) break
+            out.write(buffer, 0, n)
+            total += n
+        }
+        String(out.toByteArray(), Charsets.UTF_8)
+    }
+} catch (_: Exception) {
+    null
+}
+
+// Called on a background thread: reads each picked file, turns it into guide pages and stores them
+// on the phone (a second import of the same file replaces the first). Returns the short status line.
+private fun importGuideFiles(context: Context, knowledge: KnowledgeStore, uris: List<Uri>): String {
+    val imported = ArrayList<String>()
+    val problems = ArrayList<String>()
+    for (uri in uris) {
+        val name = KnowledgeImporter.sanitizeFileName(guideFileName(context, uri))
+        if (!KnowledgeImporter.isSupportedFile(name)) {
+            problems.add("Skipped $name (only .md and .txt files)")
+            continue
+        }
+        val text = readGuideFileText(context, uri)
+        if (text == null) {
+            problems.add("Could not read $name")
+            continue
+        }
+        val pages = KnowledgeImporter.importFile(name, text, Instant.now().toString())
+        if (pages.isEmpty()) {
+            problems.add("No text found in $name")
+            continue
+        }
+        val source = pages.first().source
+        val saved = knowledge.replaceSource(source, pages)
+        if (saved > 0) {
+            imported.add("$saved ${if (saved == 1) "section" else "sections"} from ${source.removePrefix("file:")}")
+        } else {
+            problems.add("Could not save $name")
+        }
+    }
+    val parts = ArrayList<String>()
+    if (imported.isNotEmpty()) parts.add("Imported " + imported.joinToString(", "))
+    parts.addAll(problems)
+    return parts.joinToString(" · ")
+}
+
 
