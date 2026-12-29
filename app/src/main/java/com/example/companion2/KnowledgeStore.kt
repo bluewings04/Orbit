@@ -7,6 +7,10 @@ import android.database.sqlite.SQLiteOpenHelper
 import android.util.Log
 import androidx.core.database.sqlite.transaction
 
+// One source stored on the phone (a file imported from Settings, or a sample page): how many
+// pages it has and when it was last saved (milliseconds since the epoch).
+data class KnowledgeSource(val source: String, val count: Int, val updatedAt: Long)
+
 // Guide pages ("Orbit_응대자료") kept in a small SQLite table on this phone. Android 9's built-in
 // SQLite has no FTS5 trigram tokenizer, so this uses a plain table and ranks matches in
 // KnowledgeMatcher after reading the rows (a facility's guide is small enough for that). Nothing
@@ -84,6 +88,68 @@ class KnowledgeStore(context: Context) : SQLiteOpenHelper(context.applicationCon
             false
         }
         if (saved) loadedIndex().replace(id, title, body, keywords)
+    }
+
+    // Replaces everything stored for one source with a new set of pages (a file import, or the
+    // same file imported again after it was edited): one transaction, so a failure leaves the old
+    // pages untouched. Returns how many pages are now stored for the source.
+    @Synchronized
+    fun replaceSource(source: String, pages: List<KnowledgePage>): Int {
+        val key = source.trim()
+        if (key.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        val saved = try {
+            val db = writableDatabase
+            db.transaction {
+                delete(TABLE, "source_id = ?", arrayOf(key))
+                for (page in pages) {
+                    val values = ContentValues().apply {
+                        put("source_id", key)
+                        put("title", page.title)
+                        put("body", page.body)
+                        put("keywords", page.keywords.ifBlank { page.title })
+                        put("updated_at", now)
+                    }
+                    insertOrThrow(TABLE, null, values)
+                }
+            }
+            true
+        } catch (e: Exception) {
+            Log.w("Orbit", "Couldn't save the guide file", e)
+            false
+        }
+        if (!saved) return 0
+        loadedIndex().replaceAll(
+            key,
+            pages.map {
+                KnowledgeEntry(
+                    sourceId = key,
+                    title = it.title,
+                    body = it.body,
+                    keywords = it.keywords.ifBlank { it.title }
+                )
+            }
+        )
+        return pages.size
+    }
+
+    // Every stored source with its page count, for the Settings list
+    @Synchronized
+    fun listSources(): List<KnowledgeSource> {
+        val sources = ArrayList<KnowledgeSource>()
+        try {
+            readableDatabase.rawQuery(
+                "SELECT source_id, COUNT(*), MAX(updated_at) FROM $TABLE GROUP BY source_id ORDER BY source_id",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    sources.add(KnowledgeSource(cursor.getString(0), cursor.getInt(1), cursor.getLong(2)))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("Orbit", "Couldn't list the guide files", e)
+        }
+        return sources
     }
 
     // Removes every page from one source (a document that was deleted or moved)
