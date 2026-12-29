@@ -197,6 +197,22 @@ fun OrbitPage(
         "When it sees you after you've been away. This opens a short conversation.",
         settings.greet
     ) { settings.greet = it }
+    if (settings.greet) {
+        SettingTitle(
+            "Arrival greeting",
+            "What $name warmly says in Korean when someone walks up. Leave empty to use the default."
+        )
+        OutlinedTextField(
+            value = settings.greetingText,
+            onValueChange = { settings.greetingText = it },
+            singleLine = true,
+            placeholder = { Text(DEFAULT_GREETING) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        if (settings.greetingText != DEFAULT_GREETING) {
+            TextButton(onClick = { settings.greetingText = DEFAULT_GREETING }) { Text("Reset to default") }
+        }
+    }
 
     // Reminders and timers set by voice, with a way to cancel each
     val pending = settings.reminderList()
@@ -481,6 +497,14 @@ fun EyesPage(settings: Settings) {
             Choice(name, look == name) {
                 look = name
                 settings.applyEyePreset(name)
+            }
+        }
+    }
+    SettingTitle("Eye shape", "Pick the shape of the eyes. Ring is the original look.")
+    ChoiceRow {
+        EYE_SHAPES.forEach { shape ->
+            Choice(EYE_SHAPE_LABELS[shape] ?: shape, normalizeEyeShape(settings.eyeShape) == shape) {
+                settings.eyeShape = shape
             }
         }
     }

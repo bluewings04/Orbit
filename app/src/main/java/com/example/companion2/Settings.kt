@@ -56,13 +56,47 @@ val EXPRESSIONS = listOf(
 // How long an expression lasts on the eyes
 const val EXPRESSION_MS = 2500
 
-// What Orbit is told when you sit down after being away (only if greeting is switched on).
-// Kept deliberately small: a quick hello, not a conversation starter.
-const val GREETING = "(The person just came back and sat down in front of you. Say a quick, " +
-    "casual hello of just a few words, like \"Hey!\", \"Oh hi\" or \"Morning!\" to suit the " +
-    "time of day. Don't ask a question or start a conversation; let them talk if they want to. " +
-    "After your hello, stay quiet until they actually speak to you: sounds around the room aren't " +
-    "for you.)"
+// Eye shapes (Eyes tab). "ring" is the original ring look and the default; the other four are
+// cute alternatives drawn in EyeDrawing.kt.
+const val EYE_SHAPE_RING = "ring"
+val EYE_SHAPES = listOf(EYE_SHAPE_RING, "squircle", "sparkle", "pixel", "cat")
+val EYE_SHAPE_LABELS = linkedMapOf(
+    "ring" to "Ring",
+    "squircle" to "Squircle",
+    "sparkle" to "Sparkle",
+    "pixel" to "Pixel",
+    "cat" to "Cat"
+)
+
+// Unknown or messy saved values fall back to the ring look
+fun normalizeEyeShape(value: String): String =
+    value.trim().lowercase().let { shape -> if (shape in EYE_SHAPES) shape else EYE_SHAPE_RING }
+
+// The hello Orbit says in Korean when a person walks up (Orbit page → Say hello when I arrive).
+// The user can change it in settings; a blank setting falls back to this default.
+const val DEFAULT_GREETING = "안녕하세요! 혹시 찾으시는 곳이 있으신가요?"
+
+// How every arrival greeting prompt starts, so the conversation log can tell one apart
+const val GREETING_START = "(The person just walked up to you."
+
+// What Orbit is told when a person walks up after being away (only if greeting is switched on).
+// Kept deliberately small: a warm Korean hello, then quiet again until they speak to it.
+const val GREETING = "(The person just walked up to you. Warmly say in Korean: " +
+    "\"안녕하세요! 혹시 찾으시는 곳이 있으신가요?\" " +
+    "After saying it, stay quiet until they actually speak to you: sounds around the room " +
+    "aren't for you.)"
+
+// The greeting text to speak: the one set in settings, or the default when it's blank.
+// Line breaks and runs of spaces become one space so the setting stays a single prompt line.
+fun greetingTextOr(text: String): String =
+    text.replace(Regex("\\s+"), " ").trim().ifBlank { DEFAULT_GREETING }
+
+// What Orbit is told for the arrival greeting, with the text chosen in settings
+fun greetingPrompt(text: String): String {
+    val line = greetingTextOr(text).replace("\"", "'")
+    return "$GREETING_START Warmly say in Korean: \"$line\" After saying it, stay quiet " +
+        "until they actually speak to you: sounds around the room aren't for you.)"
+}
 
 // Added to the greeting once a day, if "Notice things when I arrive" is on (needs vision)
 const val NOTICE = " Also, once, use the look tool to glance at them, and if you notice " +
@@ -134,6 +168,7 @@ class Settings(context: Context) {
     var expressions by switch("expressions", true)    // Gemini shows feelings with the eyes
     var greet by switch("greet", true)                // say hello when you sit down
     var greetAfter by number("greetAfter", 10f)       // minutes away before it greets you
+    var greetingText by text("greetingText", DEFAULT_GREETING)  // the Korean hello it says when someone walks up
     var wakeWordOn by switch("wakeWordOn", false)     // start talking by saying the wake phrase
     var vision by switch("vision", true)              // may take a photo when you ask it to look
     var wakePhrase by text("wakePhrase", "orbit, orby")  // wake words, separated by commas
@@ -384,6 +419,7 @@ class Settings(context: Context) {
     }
 
     // How the eyes look (Eyes tab)
+    var eyeShape by text("eyeShape", EYE_SHAPE_RING)  // ring, squircle, sparkle, pixel, cat
     var holographic by switch("holographic", true)    // holographic or classic style
     var eyeSize by number("eyeSize", 1f)              // 1 = normal
     var ringThickness by number("ringThickness", 1f)  // 1 = normal
@@ -473,6 +509,7 @@ class Settings(context: Context) {
         .put("trail", trail).put("trailLength", trailLength).put("glow", glow).put("sheen", sheen)
         .put("edges", edges).put("glint", glint).put("scan", scanLines)
         .put("scanCount", scanCount).put("scanThickness", scanThickness)
+        .put("shape", normalizeEyeShape(eyeShape))
         .toString()
 
     // Applies a shared eye look; false if the text isn't one
@@ -499,13 +536,16 @@ class Settings(context: Context) {
         scanLines = json.optBoolean("scan", scanLines)
         scanCount = num("scanCount", scanCount, 30f..400f)
         scanThickness = num("scanThickness", scanThickness, 0.05f..0.9f)
+        if (json.has("shape")) eyeShape = normalizeEyeShape(json.optString("shape"))
         return true
     }
 
     // Puts every eye-look setting back to how it started
     // Ready-made looks for the eyes (Eyes page). Each starts from the default and changes a few things.
     fun applyEyePreset(name: String) {
+        val shape = normalizeEyeShape(eyeShape)
         resetEyeLook()
+        eyeShape = shape  // a look preset changes colours, not the chosen eye shape
         when (name) {
             "Classic" -> {
                 holographic = false
@@ -558,6 +598,7 @@ class Settings(context: Context) {
     }
 
     fun resetEyeLook() {
+        eyeShape = EYE_SHAPE_RING
         holographic = true
         eyeSize = 1f
         ringThickness = 1f
