@@ -55,6 +55,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -125,14 +126,15 @@ val SettingsColors = darkColorScheme(
 )
 
 // The sections, with a line under each title saying what's in it
-private class Section(val name: String, val about: String)
+private class Section(val id: String, val name: String, val about: String)
 
+// id stays as it is (it picks the page and icon); name and about are what people see
 private val SECTIONS = listOf(
-    Section("Orbit", "Its name, voice and personality, and how lively it is."),
-    Section("Eyes", "How Orbit looks. Your changes show live."),
-    Section("Music", "Just ask. Tap Orbit, hold up a hand or cover its eyes to stop."),
-    Section("Privacy", "What it sees and what it remembers."),
-    Section("Device", "Your key, starting by itself, the neck, and phone care.")
+    Section("Orbit", "Orbit", "이름, 목소리, 성격, 활발함을 정합니다."),
+    Section("Eyes", "눈", "Orbit의 모습을 정합니다. 바꾸면 바로 보입니다."),
+    Section("Music", "음악", "그냥 말하세요. Orbit을 누르거나, 손바닥을 들거나, 눈을 가리면 멈춥니다."),
+    Section("Privacy", "개인정보", "무엇을 보고 무엇을 기억할지 정합니다."),
+    Section("Device", "기기", "키, 자동 시작, 목, 휴대폰 관리.")
 )
 
 @Composable
@@ -160,8 +162,14 @@ fun SettingsScreen(
 ) {
     // Opens on Orbit, or on Device if there's no key yet (that's where it goes)
     var tab by remember { mutableIntStateOf(if (gemini.hasKey()) 0 else SECTIONS.lastIndex) }
+    // A PIN gate is shown every time settings opens while a PIN is set. Closing settings throws
+    // this state away, so the next entry asks for the PIN again.
+    var unlocked by remember { mutableStateOf(!settings.isPinEnabled) }
 
     MaterialTheme(colorScheme = SettingsColors) {
+        if (!unlocked && settings.isPinEnabled) {
+            PinGate(settings, onUnlocked = { unlocked = true }, onClose = onClose)
+        } else {
         Box(
             Modifier
                 .fillMaxSize()
@@ -183,8 +191,8 @@ fun SettingsScreen(
                         BackButton(onClose)
                     }
                     Crossfade(targetState = tab, animationSpec = tween(180), label = "section") { shown ->
-                        val name = SECTIONS[shown].name
-                        if (name == "Eyes") {
+                        val id = SECTIONS[shown].id
+                        if (id == "Eyes") {
                             // Eyes: live preview on the left, options scrolling on the right
                             Row(Modifier.fillMaxSize().padding(top = 12.dp)) {
                                 EyePreview(
@@ -197,7 +205,7 @@ fun SettingsScreen(
                             }
                         } else {
                             SettingsPage(Modifier.fillMaxSize()) {
-                                when (name) {
+                                when (id) {
                                     "Orbit" -> OrbitPage(settings, mic, gemini, wake, life, sounds, weather, gestures, onHatch, onTryMove)
                                     "Music" -> MusicPage(settings, player)
                                     "Privacy" -> PrivacyPage(settings, people, calendar, knowledge)
@@ -208,6 +216,127 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+        }
+    }
+}
+
+// The Settings PIN gate: a clean numeric keypad, error text and a cooldown countdown.
+// It is only composed while settings are open, so closing settings locks it again.
+@Composable
+private fun PinGate(settings: Settings, onUnlocked: () -> Unit, onClose: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(250)
+        }
+    }
+    val lockedSeconds = ((PinLock.cooldownRemainingMs(settings.pinLockState(), now) + 999L) / 1000L).toInt()
+    val locked = lockedSeconds > 0
+    fun submit() {
+        if (locked) return
+        if (pin.length < PinLock.MIN_LENGTH) {
+            error = "PIN은 숫자 4~6자리입니다."
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        if (settings.tryPin(pin, nowMs)) {
+            error = ""
+            pin = ""
+            onUnlocked()
+        } else {
+            val waiting = ((PinLock.cooldownRemainingMs(settings.pinLockState(), nowMs) + 999L) / 1000L).toInt()
+            error = if (waiting > 0) "5회 연속 틀려서 잠겼습니다. ${waiting}초 후에 다시 시도하세요."
+            else "PIN이 일치하지 않습니다."
+            pin = ""
+        }
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF0D0F14), Backdrop))),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 420.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Panel)
+                .border(1.dp, Hairline, RoundedCornerShape(28.dp))
+                .padding(horizontal = 28.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("설정 잠금 해제", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+            Text(
+                if (locked) "${lockedSeconds}초 후에 다시 시도할 수 있습니다."
+                else "PIN 4~6자리를 입력해 주세요.",
+                fontSize = 14.sp, color = if (locked) Color(0xFFFF8A80) else Muted
+            )
+            // Dots for the digits typed so far
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (i in 0 until PinLock.MAX_LENGTH) {
+                    val filled = i < pin.length
+                    Box(
+                        Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(if (filled) Accent else Color.Transparent)
+                            .border(1.5.dp, if (filled) Accent else Color(0xFF39404D), CircleShape)
+                    )
+                }
+            }
+            if (error.isNotEmpty()) Text(error, color = Color(0xFFFF8A80), fontSize = 14.sp)
+            // Numeric keypad: 1-9, then 지우기 / 0 / 확인
+            val rows = listOf(
+                listOf("1", "2", "3"), listOf("4", "5", "6"),
+                listOf("7", "8", "9"), listOf("지우기", "0", "확인")
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                rows.forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { key ->
+                            val canTap = !locked && (key != "확인" || pin.length >= PinLock.MIN_LENGTH)
+                            Box(
+                                Modifier
+                                    .width(92.dp)
+                                    .height(56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (key == "확인") Accent.copy(alpha = 0.16f) else Color(0xFF15181F))
+                                    .border(1.dp, if (key == "확인") Accent else Hairline, RoundedCornerShape(14.dp))
+                                    .clickable(enabled = canTap) {
+                                        when (key) {
+                                            "확인" -> submit()
+                                            "지우기" -> {
+                                                pin = pin.dropLast(1)
+                                                error = ""
+                                            }
+                                            else -> {
+                                                pin = (pin + key).take(PinLock.MAX_LENGTH)
+                                                error = ""
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    key,
+                                    fontSize = if (key.length > 1) 15.sp else 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (!canTap) Muted else if (key == "확인") Accent else Ink
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = onClose) { Text("설정 닫기", color = Muted, fontSize = 15.sp) }
         }
     }
 }
@@ -240,7 +369,7 @@ private fun SectionList(selected: Int, onSelect: (Int) -> Unit) {
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                SectionIcon(section.name, tint)
+                SectionIcon(section.id, tint)
                 Spacer(Modifier.width(12.dp))
                 Text(
                     section.name, fontSize = 15.sp, maxLines = 1,
@@ -265,18 +394,18 @@ private fun BackButton(onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text("Back", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+        Text("뒤로", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Ink)
     }
 }
 
 // Small line icons for the sections, drawn in code (no icon library needed)
 @Composable
-private fun SectionIcon(name: String, color: Color) {
+private fun SectionIcon(id: String, color: Color) {
     Canvas(Modifier.size(20.dp)) {
         val w = size.width
         val h = size.height
         val line = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (name) {
+        when (id) {
             "Orbit" -> {  // a speech bubble
                 drawRoundRect(color, Offset(w * 0.08f, h * 0.14f), Size(w * 0.84f, h * 0.58f), CornerRadius(w * 0.2f), style = line)
                 drawPath(Path().apply {
@@ -425,7 +554,12 @@ fun VoicePicker(settings: Settings, gemini: GeminiLive) {
     }
     VOICE_KINDS.forEach { kind ->
         // Grouped: female, male, in between
-        Text(kind.uppercase(), fontSize = 12.sp, color = Muted, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 4.dp))
+        val kindLabel = when (kind) {
+            "Female" -> "여성"
+            "Male" -> "남성"
+            else -> "중성"
+        }
+        Text(kindLabel, fontSize = 12.sp, color = Muted, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 4.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -485,7 +619,7 @@ fun VoicePicker(settings: Settings, gemini: GeminiLive) {
     }
     when {
         problem.isNotEmpty() -> Text(problem, color = Accent, fontSize = 14.sp)
-        loading != null -> Text("Getting $loading's voice (the first time takes a few seconds)…", color = Muted, fontSize = 14.sp)
+        loading != null -> Text("$loading 목소리 가져오는 중 (처음에는 몇 초 걸립니다)…", color = Muted, fontSize = 14.sp)
     }
 }
 
@@ -497,23 +631,23 @@ fun KeySetup(settings: Settings, gemini: GeminiLive) {
     var showKey by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf("") }
     if (!gemini.hasKey()) {
-        Text("Add a key to start talking.", color = Accent, fontSize = 16.sp)
+        Text("대화를 시작하려면 키를 추가하세요.", color = Accent, fontSize = 16.sp)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = settings.apiKey,
             onValueChange = { settings.apiKey = it.trim() },
             singleLine = true,
-            placeholder = { Text("Paste your key here (it starts with AIza)") },
+            placeholder = { Text("여기에 키를 붙여넣으세요 (AIza로 시작합니다)") },
             visualTransformation =
                 if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             modifier = Modifier.weight(1f)
         )
-        TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "Hide" else "Show") }
+        TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "숨기기" else "보기") }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = { links.openUri("https://aistudio.google.com/apikey") }) {
-            Text("Get a free key")
+            Text("무료 키 받기")
         }
         OutlinedButton(onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -522,20 +656,20 @@ fun KeySetup(settings: Settings, gemini: GeminiLive) {
                 settings.apiKey = pasted
                 testResult = ""
             }
-        }) { Text("Paste") }
+        }) { Text("붙여넣기") }
         Button(
             onClick = {
-                testResult = "Testing…"
+                testResult = "테스트 중…"
                 testKey(settings.apiKey.ifBlank { BuildConfig.GEMINI_API_KEY }) { testResult = it }
             },
             enabled = gemini.hasKey()
-        ) { Text("Test") }
+        ) { Text("테스트") }
         Text(testResult, color = if (testResult.startsWith("✓")) Accent else Color.Gray)
     }
     if (settings.apiKey.isBlank() && gemini.hasKey()) {
         Text(
-            "No key entered, so this test build is using your key from local.properties. " +
-                "Published versions won't have it.",
+            "키를 입력하지 않아 테스트 빌드의 local.properties 키를 사용 중입니다. " +
+                "배포 버전에는 이 키가 없습니다.",
             color = Muted
         )
     }
@@ -579,31 +713,31 @@ fun SwitchSetting(title: String, help: String, checked: Boolean, onChange: (Bool
 fun EyeSettings(settings: Settings) {
     val context = LocalContext.current
     var shareResult by remember { mutableStateOf("") }
-    SettingTitle("Style", "How the eyes look. The preview shows your changes live.")
+    SettingTitle("스타일", "눈의 모습입니다. 바꾸면 미리보기에 바로 보입니다.")
     ChoiceRow {
-        Choice("Holographic", settings.holographic) { settings.holographic = true }
-        Choice("Classic", !settings.holographic) { settings.holographic = false }
-        TextButton(onClick = { settings.resetEyeLook() }) { Text("Reset all") }
+        Choice("홀로그램", settings.holographic) { settings.holographic = true }
+        Choice("클래식", !settings.holographic) { settings.holographic = false }
+        TextButton(onClick = { settings.resetEyeLook() }) { Text("모두 초기화") }
     }
     // Share a look with other Orbit owners (or try theirs): it's just a line of text
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Orbit eyes", settings.eyeLookCode()))
-            shareResult = "Copied! Paste it anywhere to share your look."
-        }) { Text("Copy my look") }
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Orbit 눈 모양", settings.eyeLookCode()))
+            shareResult = "복사됨! 어디에든 붙여넣어 공유하세요."
+        }) { Text("내 눈 모양 복사") }
         OutlinedButton(onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             val pasted = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-            shareResult = if (settings.applyEyeLookCode(pasted)) "✓ New look applied" else
-                "That isn't an Orbit look (it starts with ORBIT-EYES:)"
-        }) { Text("Paste a look") }
+            shareResult = if (settings.applyEyeLookCode(pasted)) "✓ 새 눈 모양 적용됨" else
+                "Orbit 눈 모양 문자열이 아닙니다 (ORBIT-EYES:로 시작해야 합니다)"
+        }) { Text("눈 모양 붙여넣기") }
     }
     if (shareResult.isNotEmpty()) Text(shareResult, color = Accent, fontSize = 14.sp)
 
-    SettingTitle("Eye size", "")
+    SettingTitle("눈 크기", "")
     Slider(value = settings.eyeSize, onValueChange = { settings.eyeSize = it }, valueRange = 0.6f..1.3f)
-    SettingTitle("Ring thickness", "")
+    SettingTitle("링 두께", "")
     Slider(
         value = settings.ringThickness,
         onValueChange = { settings.ringThickness = it },
@@ -611,13 +745,13 @@ fun EyeSettings(settings: Settings) {
     )
 
     SwitchSetting(
-        "Scan lines", "Very fine lines like an old CRT screen. You'll mostly notice them up close.",
+        "주사선", "옛 CRT 화면 같은 아주 가는 가로줄입니다. 가까이서 보면 잘 보입니다.",
         settings.scanLines
     ) { settings.scanLines = it }
     if (settings.scanLines) {
         SettingTitle(
-            "Number of lines: ${settings.scanCount.toInt()}",
-            "How many lines from the top of the screen to the bottom. Fewer lines are bigger."
+            "줄 수: ${settings.scanCount.toInt()}",
+            "화면 위에서 아래까지 줄의 개수입니다. 적을수록 굵어집니다."
         )
         Slider(
             value = settings.scanCount,
@@ -625,9 +759,9 @@ fun EyeSettings(settings: Settings) {
             valueRange = 30f..400f
         )
         SettingTitle(
-            "Line thickness",
-            "How fat the dark lines are compared to the glow between them. " +
-                "On big lines, the glow gets rounded edges."
+            "줄 두께",
+            "빛나는 사이에 비해 어두운 줄이 얼마나 굵은지입니다. " +
+                "줄이 굵으면 빛 가장자리가 둥글게 변합니다."
         )
         Slider(
             value = settings.scanThickness,
@@ -639,21 +773,21 @@ fun EyeSettings(settings: Settings) {
     if (!settings.holographic) return
 
     SwitchSetting(
-        "Color fringes", "Cyan and magenta edges that drift around the ring.",
+        "색 번짐", "링 주위를 떠도는 청록·자홍빛 가장자리입니다.",
         settings.fringes
     ) { settings.fringes = it }
     if (settings.fringes) {
-        SettingTitle("Fringe spread", "How far the colors sit from the white ring.")
+        SettingTitle("번짐 넓이", "흰 링에서 색이 얼마나 떨어져 있는지입니다.")
         Slider(value = settings.fringeSize, onValueChange = { settings.fringeSize = it }, valueRange = 0.2f..3f)
-        SettingTitle("Fringe movement", "How fast the colors drift. All the way left stops them.")
+        SettingTitle("번짐 움직임", "색이 떠도는 속도입니다. 맨 왼쪽이면 멈춥니다.")
         Slider(value = settings.fringeSpeed, onValueChange = { settings.fringeSpeed = it }, valueRange = 0f..3f)
     }
 
-    SwitchSetting("Trail", "Faint colored ghosts left behind when the eyes move.", settings.trail) {
+    SwitchSetting("잔상", "눈이 움직일 때 뒤에 남는 흐릿한 색 그림자입니다.", settings.trail) {
         settings.trail = it
     }
     if (settings.trail) {
-        SettingTitle("Trail length", "")
+        SettingTitle("잔상 길이", "")
         Slider(
             value = settings.trailLength,
             onValueChange = { settings.trailLength = it },
@@ -661,16 +795,16 @@ fun EyeSettings(settings: Settings) {
         )
     }
 
-    SettingTitle("Glow", "Soft halo around the ring. All the way left turns it off.")
+    SettingTitle("빛무리", "링 주위의 부드러운 후광입니다. 맨 왼쪽이면 꺼집니다.")
     Slider(value = settings.glow, onValueChange = { settings.glow = it }, valueRange = 0f..3f)
 
-    SettingTitle("Rainbow sheen", "Pastel shimmer over the white. All the way left turns it off.")
+    SettingTitle("무지개 윤기", "흰색 위에 파스텔빛이 일렁입니다. 맨 왼쪽이면 꺼집니다.")
     Slider(value = settings.sheen, onValueChange = { settings.sheen = it }, valueRange = 0f..1.6f)
 
-    SwitchSetting("Bright edges", "Thin bright lines along the ring's edges.", settings.edges) {
+    SwitchSetting("밝은 테두리", "링 가장자리를 따라가는 가는 밝은 선입니다.", settings.edges) {
         settings.edges = it
     }
-    SwitchSetting("Glint", "A small light gliding around the rim.", settings.glint) {
+    SwitchSetting("반짝임", "테두리를 따라 작은 빛이 미끄러집니다.", settings.glint) {
         settings.glint = it
     }
 }
@@ -786,9 +920,9 @@ fun ApplianceSettings(settings: Settings) {
     }
 
     SwitchSetting(
-        "Start when the phone turns on",
-        "Orbit opens by itself after the phone restarts. Android only allows this with " +
-            "\"Display over other apps\", so it asks for that; it's used for nothing else.",
+        "휴대폰을 켜면 시작",
+        "휴대폰이 다시 시작되면 Orbit이(가) 스스로 열립니다. Android에서는 \"다른 앱 위에 표시\" " +
+            "권한이 있어야 해서 이를 요청합니다. 다른 용도로는 쓰지 않습니다.",
         settings.autoStart
     ) { on ->
         settings.autoStart = on
@@ -797,18 +931,18 @@ fun ApplianceSettings(settings: Settings) {
     if (settings.autoStart && !canOpenItself) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Allow \"Display over other apps\" for Orbit, or it can't open by itself.",
+                "Orbit에 \"다른 앱 위에 표시\"를 허용해야 스스로 열릴 수 있습니다.",
                 color = Accent, fontSize = 14.sp, modifier = Modifier.weight(1f)
             )
-            OutlinedButton(onClick = { askToOpenItself() }) { Text("Allow") }
+            OutlinedButton(onClick = { askToOpenItself() }) { Text("허용") }
         }
     }
 
     SwitchSetting(
-        "Lock to Orbit",
-        "Keeps Orbit on screen, so Home and Back can't leave it by accident (Android's " +
-            "\"pin app\"). To leave, hold Back and Recents together, or follow Android's tip. " +
-            "Samsung: first turn on Settings → Security and privacy → More security settings → Pin app.",
+        "Orbit에 고정",
+        "Orbit을 화면에 붙잡아 두어 홈이나 뒤로 가기로 실수로 벗어나지 않게 합니다(Android의 " +
+            "\"앱 고정\"). 벗어나려면 뒤로 가기와 최근 앱을 함께 누르거나 Android 안내를 따르세요. " +
+            "삼성: 설정 → 보안 및 개인정보 보호 → 추가 보안 설정 → 앱 고정을 먼저 켜세요.",
         settings.pinned
     ) { on ->
         settings.pinned = on
@@ -820,8 +954,8 @@ fun ApplianceSettings(settings: Settings) {
     }
 
     SwitchSetting(
-        "Come back after a problem",
-        "If Orbit ever crashes, it reopens by itself (unless it crashes again within a minute).",
+        "문제가 생기면 다시 열기",
+        "Orbit이(가) 멈추면 스스로 다시 열립니다(1분 안에 또 멈추면 제외).",
         settings.comeBack
     ) { settings.comeBack = it }
 }
@@ -856,16 +990,15 @@ fun NeckSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFindScree
             neck.link.start()
         } else {
             settings.neckOn = false
-            status = "Bluetooth permission wasn't allowed, so the neck can't connect"
+            status = "Bluetooth 권한이 허용되지 않아 목을 연결할 수 없습니다"
         }
     }
 
     SwitchSetting(
-        "Neck",
-        "Orbit can sit on a pan/tilt neck (two servos and an ESP32 board) that turns its head " +
-            "toward you and acts out its moods. Turn this on once the neck is powered; the phone " +
-            "finds it over Bluetooth by itself, no pairing needed. Even with this off, the moves " +
-            "are worked out and shown below.",
+        "목",
+        "Orbit을 좌우·상하로 움직이는 목(서보 2개와 ESP32 보드)에 앉힐 수 있습니다. 사람 쪽으로 " +
+            "고개를 돌리고 감정을 표현합니다. 목의 전원이 켜진 뒤 이 스위치를 켜세요. 페어링 없이 " +
+            "휴대폰이 Bluetooth로 직접 찾습니다. 꺼져 있어도 동작 계산과 아래 표시는 됩니다.",
         settings.neckOn
     ) { on ->
         settings.neckOn = on
@@ -879,14 +1012,14 @@ fun NeckSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFindScree
     }
     Text(status, color = Accent, fontSize = 16.sp)
     if (settings.neckOn) {
-        OutlinedButton(onClick = { neck.link.forget() }) { Text("Find the neck again") }
+        OutlinedButton(onClick = { neck.link.forget() }) { Text("목 다시 찾기") }
         NeckUpdate(neck.link)
     }
     VoiceDirectionTest(neck.voice, settings)
 
     SettingTitle(
-        "What the head is doing",
-        "The dot is where it's pointing; the cross is straight ahead. Try the moves below."
+        "고개가 향하는 곳",
+        "점은 고개가 가리키는 곳, 십자는 정면입니다. 아래 동작을 해 보세요."
     )
     Row(verticalAlignment = Alignment.CenterVertically) {
         Canvas(Modifier.width(240.dp).height(120.dp).background(Color.Black)) {
@@ -906,9 +1039,9 @@ fun NeckSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFindScree
         }
         Spacer(Modifier.width(24.dp))
         Column {
-            Text("Turn: ${pan.roundToInt()}°", color = Color.White, fontSize = 18.sp)
+            Text("좌우: ${pan.roundToInt()}°", color = Color.White, fontSize = 18.sp)
             Text(
-                "Tilt: ${(-tilt).roundToInt()}° ${if (tilt > 0.5f) "(down)" else if (tilt < -0.5f) "(up)" else ""}",
+                "위아래: ${(-tilt).roundToInt()}° ${if (tilt > 0.5f) "(아래)" else if (tilt < -0.5f) "(위)" else ""}",
                 color = Color.White,
                 fontSize = 18.sp
             )
@@ -919,53 +1052,53 @@ fun NeckSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFindScree
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         for ((label, move) in listOf(
-            "Nod" to "nod", "Shake head" to "shake_head", "Happy" to "happy",
-            "Sad" to "sad", "Curious" to "curious", "Look away" to "look_away"
+            "끄덕이기" to "nod", "좌우로 흔들기" to "shake_head", "기쁨" to "happy",
+            "슬픔" to "sad", "궁금함" to "curious", "다른 곳 보기" to "look_away"
         )) {
             OutlinedButton(onClick = { gemini.showExpression(move) }) { Text(label) }
         }
     }
     SettingTitle(
-        "How closely it watches you",
-        "Like a dog: when you're near it keeps your face centred, with small smooth moves; across " +
-            "the room it keeps a looser eye on you. Closely re-centres at the smallest move."
+        "얼마나 바짝 쫓아보는지",
+        "강아지처럼: 가까우면 작고 부드럽게 얼굴을 가운데에 두고, 방 건너편에서는 느슨하게 봅니다. " +
+            "'바짝'은 아주 작은 움직임에도 가운데로 다시 맞춥니다."
     )
     ChoiceRow {
-        Choice("Closely", settings.watchZone < 0.08f) { settings.watchZone = 0.06f }
-        Choice("Natural", settings.watchZone in 0.08f..0.14f) { settings.watchZone = 0.10f }
-        Choice("Loosely", settings.watchZone > 0.14f) { settings.watchZone = 0.18f }
+        Choice("바짝", settings.watchZone < 0.08f) { settings.watchZone = 0.06f }
+        Choice("자연스럽게", settings.watchZone in 0.08f..0.14f) { settings.watchZone = 0.10f }
+        Choice("느슨하게", settings.watchZone > 0.14f) { settings.watchZone = 0.18f }
     }
     SettingTitle(
-        "Turn speed: ${"%.1f".format(settings.neckFollow)}",
-        "How quickly the head turns when it does."
+        "회전 속도: ${"%.1f".format(settings.neckFollow)}",
+        "고개를 돌릴 때 얼마나 빠르게 도는지입니다."
     )
     Slider(value = settings.neckFollow, onValueChange = { settings.neckFollow = it }, valueRange = 0.3f..2f)
 
-    SettingTitle("Turn range: ±${settings.panRange.roundToInt()}°", "Furthest it turns either way.")
+    SettingTitle("회전 범위: ±${settings.panRange.roundToInt()}°", "좌우로 가장 멀리 도는 각도.")
     Slider(value = settings.panRange, onValueChange = { settings.panRange = it }, valueRange = 15f..90f)
-    SettingTitle("Look up: ${settings.tiltUp.roundToInt()}°", "Furthest it tilts back.")
+    SettingTitle("위 보기: ${settings.tiltUp.roundToInt()}°", "뒤로 가장 젖히는 각도.")
     Slider(value = settings.tiltUp, onValueChange = { settings.tiltUp = it }, valueRange = 5f..40f)
-    SettingTitle("Look down: ${settings.tiltDown.roundToInt()}°", "Furthest it bows forward.")
+    SettingTitle("아래 보기: ${settings.tiltDown.roundToInt()}°", "앞으로 가장 숙이는 각도.")
     Slider(value = settings.tiltDown, onValueChange = { settings.tiltDown = it }, valueRange = 5f..45f)
 
     SettingTitle(
-        "Setting it up",
-        "1) Tap Hold straight ahead. 2) Move the two sliders below until the phone faces " +
-            "straight forward and level. 3) Tap Hold again to let go. If the head turns away " +
-            "from you instead of toward you, switch on Flip turn (or Flip tilt)."
+        "설정하기",
+        "1) '정면 유지'를 누릅니다. 2) 휴대폰이 정면을 똑바로 보고 수평이 될 때까지 아래 두 슬라이더를 " +
+            "조절합니다. 3) '정면 유지'를 다시 눌러 놓습니다. 고개가 사람 쪽이 아니라 반대로 돌면 " +
+            "'회전 반전'(또는 '기울기 반전')을 켜세요."
     )
-    Choice(if (holding) "Holding straight ahead · tap to let go" else "Hold straight ahead", holding) {
+    Choice(if (holding) "정면 유지 중 · 눌러서 놓기" else "정면 유지", holding) {
         holding = !holding
         neck.holdStill = holding
     }
-    SettingTitle("Straight ahead, turn servo: ${settings.panCenter.roundToInt()}°", "")
+    SettingTitle("정면 회전 서보: ${settings.panCenter.roundToInt()}°", "")
     Slider(value = settings.panCenter, onValueChange = { settings.panCenter = it }, valueRange = 90f..180f)
-    SettingTitle("Straight ahead, tilt servo: ${settings.tiltCenter.roundToInt()}°", "")
+    SettingTitle("정면 기울기 서보: ${settings.tiltCenter.roundToInt()}°", "")
     Slider(value = settings.tiltCenter, onValueChange = { settings.tiltCenter = it }, valueRange = 45f..135f)
-    SwitchSetting("Flip turn", "Turn on if the head turns away from you.", settings.flipPan) {
+    SwitchSetting("회전 반전", "고개가 반대쪽으로 돌면 켜세요.", settings.flipPan) {
         settings.flipPan = it
     }
-    SwitchSetting("Flip tilt", "Turn on if the head tilts the wrong way.", settings.flipTilt) {
+    SwitchSetting("기울기 반전", "고개가 반대로 기울면 켜세요.", settings.flipTilt) {
         settings.flipTilt = it
     }
 
@@ -981,19 +1114,18 @@ fun ScreenSpotSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFin
     DisposableEffect(Unit) { onDispose { neck.manualAim = null } }
 
     SettingTitle(
-        "Your screen",
-        "So Orbit can turn and look at your screen when you ask \"what do you think of this?\" " +
-            "(with its own camera; nothing to install on the computer). Tap Find my screen, or say " +
-            "\"Orby, find my screen\": it looks around by itself (about a minute), turns to the " +
-            "screen, then asks you to fine-tune it by voice (\"a bit left\", \"up\", \"perfect\"). " +
-            "It looks with the back camera (Device → Looking at your computer screen), so it can face you with the screen " +
-            "behind or beside it. If your screen sits high, let it bow further forward (Look down, " +
-            "above): tilting its face down points the back camera up."
+        "내 화면",
+        "\"이거 어때?\"라고 물으면 Orbit이(가) 컴퓨터 화면 쪽으로 돌아 직접 카메라로 봅니다" +
+            "(컴퓨터에 설치할 것은 없습니다). '내 화면 찾기'를 누르거나 \"오비, 내 화면 찾아\"라고 " +
+            "말하세요. 스스로 둘러보다가(약 1분) 화면을 향하고, 음성으로 미세 조정을 안내합니다" +
+            "(\"조금 왼쪽\", \"위\", \"딱 좋아\"). 후면 카메라로 보기 때문에(기기 → 컴퓨터 화면 보기) " +
+            "화면이 뒤나 옆에 있어도 사람을 마주 볼 수 있습니다. 화면이 높이 있으면 '아래 보기'(위)를 " +
+            "더 키우세요: 고개를 숙일수록 후면 카메라가 위를 봅니다."
     )
-    Button(onClick = onFindScreen, enabled = settings.neckOn) { Text("Find my screen") }
+    Button(onClick = onFindScreen, enabled = settings.neckOn) { Text("내 화면 찾기") }
     Text(
-        if (settings.screenSpotSet) "Saved: turn ${settings.screenPan.toInt()}°, tilt ${(-settings.screenTilt).toInt()}°"
-        else "Not set yet",
+        if (settings.screenSpotSet) "저장됨: 좌우 ${settings.screenPan.toInt()}°, 위아래 ${(-settings.screenTilt).toInt()}°"
+        else "아직 설정 안 됨",
         color = Accent
     )
     if (!aiming) {
@@ -1001,7 +1133,7 @@ fun ScreenSpotSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFin
             aiming = true
             aim = settings.screenPan to settings.screenTilt
             neck.manualAim = aim
-        }) { Text("Or aim by hand") }
+        }) { Text("직접 맞추기") }
         return
     }
     fun nudge(dPan: Float, dTilt: Float) {
@@ -1014,11 +1146,11 @@ fun ScreenSpotSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFin
         OutlinedButton(onClick = { nudge(0f, -4f) }) { Text("▲") }
         OutlinedButton(onClick = { nudge(0f, 4f) }) { Text("▼") }
         OutlinedButton(onClick = { nudge(5f, 0f) }) { Text("▶") }
-        Text("turn ${aim.first.toInt()}°, tilt ${(-aim.second).toInt()}°", color = Color.White)
+        Text("좌우 ${aim.first.toInt()}°, 위아래 ${(-aim.second).toInt()}°", color = Color.White)
     }
     Text(
-        "Screen further round than the arrows go? Raise Turn range above. If ◀ turns the " +
-            "wrong way, that's fine: just follow what the head does.",
+        "화면이 화살표보다 더 멀리 있나요? 위의 회전 범위를 늘리세요. ◀가 반대로 움직여도 " +
+            "괜찮습니다. 고개가 움직이는 대로 따라가면 됩니다.",
         color = Muted, fontSize = 14.sp
     )
     ChoiceRow {
@@ -1026,22 +1158,22 @@ fun ScreenSpotSettings(settings: Settings, neck: Neck, gemini: GeminiLive, onFin
             gemini.onLook?.invoke(true) { photo ->
                 view = photo?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }?.asImageBitmap()
             }
-        }) { Text("Check the view") }
+        }) { Text("화면 확인") }
         Button(onClick = {
             settings.screenPan = aim.first
             settings.screenTilt = aim.second
             settings.screenSpotSet = true
             neck.manualAim = null
             aiming = false
-        }) { Text("Save") }
+        }) { Text("저장") }
         TextButton(onClick = {
             neck.manualAim = null
             aiming = false
-        }) { Text("Cancel") }
+        }) { Text("취소") }
     }
     view?.let {
         Image(
-            it, contentDescription = "What Orbit's camera sees",
+            it, contentDescription = "Orbit 카메라에 보이는 화면",
             modifier = Modifier.width(320.dp).height(180.dp)
         )
     }
@@ -1066,19 +1198,18 @@ fun ComputerSettings(settings: Settings, desk: DeskLink) {
     }
 
     SwitchSetting(
-        "Look at my computer screen (when I ask)",
-        "Ask \"what do you think of this?\" or \"can you help with this error?\" and $name turns " +
-            "to your screen, takes one photo and talks about it. Nothing to install on the " +
-            "computer. It never looks on its own. Needs the neck: show it where your screen is in " +
-            "Device → Neck (Your screen).",
+        "컴퓨터 화면 보기 (물어볼 때)",
+        "\"이거 어때?\" 또는 \"이 오류 좀 봐 줘\"라고 말하면 ${name}이(가) 화면 쪽으로 돌아 사진 한 " +
+            "장을 찍고 이야기합니다. 컴퓨터에 설치할 것은 없습니다. 스스로는 절대 보지 않습니다. 목이 " +
+            "필요합니다: 기기 → 목 → 내 화면에서 화면 위치를 알려 주세요.",
         settings.screenLookOn
     ) { settings.screenLookOn = it }
     if (settings.screenLookOn) {
         SwitchSetting(
-            "Use the back camera for the screen",
-            "$name faces you, so your screen is usually behind or beside it: the camera on the back " +
-                "of the phone looks at the screen, and the front one stays on you. Turn off if your " +
-                "screen is in front of $name. (Changing this means finding the screen again.)",
+            "화면에는 후면 카메라 사용",
+            "${name}이(가) 사람을 마주 보기 때문에 화면은 보통 뒤나 옆에 있습니다. 휴대폰 후면 카메라가 " +
+                "화면을 보며 전면 카메라는 사람을 봅니다. 화면이 $name 앞에 있으면 끄세요. " +
+                "(바꾸면 화면을 다시 찾아야 합니다.)",
             settings.screenBackCamera
         ) {
             settings.screenBackCamera = it
@@ -1086,28 +1217,28 @@ fun ComputerSettings(settings: Settings, desk: DeskLink) {
         }
         Text(
             when {
-                !settings.neckOn -> "Waiting for the neck (Device → Neck)."
-                !settings.screenSpotSet -> "Next: say \"Orby, find my screen\" (or Device → Neck → Find my screen)."
-                else -> "✓ Ready: it knows where your screen is."
+                !settings.neckOn -> "목 연결 대기 중 (기기 → 목)."
+                !settings.screenSpotSet -> "다음: \"오비, 내 화면 찾아\"라고 말하세요(또는 기기 → 목 → 내 화면 찾기)."
+                else -> "✓ 준비됨: 화면 위치를 알고 있습니다."
             },
             color = Accent
         )
     }
 
     SwitchSetting(
-        "Orbit Desk on my computer",
-        "A small free program for your computer (the desk folder on Orbit's GitHub page). It gives " +
-            "$name a real screenshot instead of a photo of your screen, and lets coding agents and " +
-            "scripts on the computer get your attention through $name. Same home network needed.",
+        "컴퓨터에 Orbit Desk",
+        "컴퓨터용 작은 무료 프로그램입니다(Orbit GitHub의 desk 폴더). ${name}이(가) 화면 사진 대신 " +
+            "진짜 스크린샷을 받고, 컴퓨터의 코딩 에이전트나 스크립트가 ${name}을(를) 통해 알릴 수 " +
+            "있습니다. 같은 홈 네트워크가 필요합니다.",
         settings.deskOn
     ) { settings.deskOn = it }
 
     if (settings.deskOn) {
         SettingTitle(
-            "Setting it up",
-            "1) On the computer, run Orbit Desk (the desk folder on the Orbit GitHub page has it " +
-                "and the steps). 2) Tap Find my computer. 3) Type the pairing code it shows and tap " +
-                "Pair (only once: after that the connection is encrypted). 4) Test."
+            "설정하기",
+            "1) 컴퓨터에서 Orbit Desk를 실행합니다(Orbit GitHub 페이지의 desk 폴더에 프로그램과 절차가 " +
+                "있습니다). 2) '내 컴퓨터 찾기'를 누릅니다. 3) 표시되는 페어링 코드를 입력하고 " +
+                "'페어링'을 누릅니다(한 번만 하면 그 뒤로는 암호화된 연결입니다). 4) 테스트."
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = {
@@ -1117,16 +1248,16 @@ fun ComputerSettings(settings: Settings, desk: DeskLink) {
                     found = it
                     searching = false
                 }
-            }, enabled = !searching) { Text(if (searching) "Looking…" else "Find my computer") }
+            }, enabled = !searching) { Text(if (searching) "찾는 중…" else "내 컴퓨터 찾기") }
             if (settings.deskSecret.isNotBlank() && settings.deskName.isNotBlank()) {
-                Text("Paired: ${settings.deskName}", color = Color.White)
+                Text("페어링됨: ${settings.deskName}", color = Color.White)
             }
         }
         found?.let { list ->
             if (list.isEmpty()) {
                 Text(
-                    "None found. Is Orbit Desk running, and is the phone on the same Wi-Fi? " +
-                        "You can also type the address it shows.",
+                    "찾지 못했습니다. Orbit Desk가 실행 중이고 휴대폰이 같은 Wi-Fi인가요? " +
+                        "표시된 주소를 직접 입력해도 됩니다.",
                     color = Muted
                 )
             }
@@ -1142,8 +1273,8 @@ fun ComputerSettings(settings: Settings, desk: DeskLink) {
             value = settings.deskAddress,
             onValueChange = { settings.deskAddress = it.trim() },
             singleLine = true,
-            label = { Text("Computer address") },
-            placeholder = { Text("e.g. 192.168.1.23:$DESK_PORT") },
+            label = { Text("컴퓨터 주소") },
+            placeholder = { Text("예: 192.168.1.23:$DESK_PORT") },
             modifier = Modifier.fillMaxWidth()
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1151,74 +1282,73 @@ fun ComputerSettings(settings: Settings, desk: DeskLink) {
                 value = code,
                 onValueChange = { code = it.filter { c -> c.isDigit() }.take(6) },
                 singleLine = true,
-                label = { Text("Pairing code") },
+                label = { Text("페어링 코드") },
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(8.dp))
             Button(onClick = {
-                testResult = "Pairing…"
+                testResult = "페어링 중…"
                 desk.pair(code) {
                     testResult = it
                     if (it.startsWith("✓")) code = ""
                 }
-            }, enabled = settings.deskAddress.isNotBlank() && code.length == 6) { Text("Pair") }
+            }, enabled = settings.deskAddress.isNotBlank() && code.length == 6) { Text("페어링") }
             if (settings.deskSecret.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = {
-                    testResult = "Testing…"
+                    testResult = "테스트 중…"
                     desk.test { testResult = it }
-                }, enabled = settings.deskAddress.isNotBlank()) { Text("Test") }
+                }, enabled = settings.deskAddress.isNotBlank()) { Text("테스트") }
             }
         }
         if (testResult.isNotEmpty()) Text(testResult, color = Accent)
 
         if (settings.screenLookOn) {
             SwitchSetting(
-                "Use it for screen pictures",
-                "A real screenshot: sharp text, at any angle. Off: $name uses its camera instead.",
+                "화면 사진에 사용",
+                "진짜 스크린샷이라 글자가 선명하고 각도와 무관합니다. 끄면 ${name}이(가) 카메라를 씁니다.",
                 settings.deskScreen
             ) { settings.deskScreen = it }
         }
 
         SwitchSetting(
-            "Let coding agents get my attention",
-            "When a coding agent (Antigravity, Cursor, Codex, Claude Code…) or a script on the " +
-                "computer finishes, gets stuck or needs your decision, $name looks at you and tells " +
-                "you. Away from your desk? It tells you when you're back. A blue glow means an agent " +
-                "is waiting for you. Setting up the agents: see the desk folder's README.",
+            "코딩 에이전트가 알리게 하기",
+            "컴퓨터의 코딩 에이전트(Antigravity, Cursor, Codex, Claude Code…)나 스크립트가 끝나거나 " +
+                "막히거나 결정이 필요할 때 ${name}이(가) 보며 알려 줍니다. 자리를 비웠으면 돌아왔을 때 " +
+                "알려 줍니다. 파란 빛은 에이전트가 기다리는 중이라는 뜻입니다. 에이전트 설정은 desk " +
+                "폴더 README를 보세요.",
             settings.agentsOn
         ) { settings.agentsOn = it }
         if (settings.agentsOn) {
             SwitchSetting(
-                "Say the news out loud",
-                "In $name's voice (the few words of news go to Gemini to be spoken). Off: just a " +
-                    "look and a sound. In a focus session, only \"needs you\" and problems are spoken.",
+                "소식 소리 내어 말하기",
+                "${name}의 목소리로 말합니다(짧은 소식 문구가 Gemini로 가서 음성으로 변환됩니다). 끄면 " +
+                    "눈빛과 소리만 냅니다. 집중 세션 중에는 \"확인 필요\"와 문제만 말합니다.",
                 settings.agentSpeak
             ) { settings.agentSpeak = it }
             Text(agentState, color = Accent)
             Text(
-                "Try it, on the computer:  python orbit_desk.py notify done \"Hello from my computer\"",
+                "컴퓨터에서 시험해 보기:  python orbit_desk.py notify done \"Hello from my computer\"",
                 color = Muted
             )
         }
 
-        SettingTitle("Where's the computer?", "$name glances that way when it looks at your screen.")
+        SettingTitle("컴퓨터가 어느 쪽인가요?", "${name}이(가) 화면을 볼 때 그쪽을 힐끗봅니다.")
         ChoiceRow {
-            Choice("On its left", settings.deskOnLeft) { settings.deskOnLeft = true }
-            Choice("On its right", !settings.deskOnLeft) { settings.deskOnLeft = false }
+            Choice("왼쪽", settings.deskOnLeft) { settings.deskOnLeft = true }
+            Choice("오른쪽", !settings.deskOnLeft) { settings.deskOnLeft = false }
         }
         SettingTitle(
-            "Privacy",
-            "With Orbit Desk, the picture goes from your computer to this phone over your home network, then to " +
-                "Gemini, only when you ask. The computer lists every look and every piece of agent " +
-                "news, and you can pause either there any time. Agents can only send short news and " +
-                "reactions: never photos, sound or your screen. Think twice on a work computer: your " +
-                "employer's rules apply."
+            "개인정보",
+            "Orbit Desk를 쓰면 사진이 홈 네트워크를 통해 컴퓨터에서 이 휴대폰으로, 그리고 물어볼 때만 " +
+                "Gemini로 갑니다. 컴퓨터에서 모든 조회와 에이전트 소식을 볼 수 있고 언제든 멈출 수 " +
+                "있습니다. 에이전트는 짧은 소식과 반응만 보낼 수 있으며 사진, 소리, 화면은 보낼 수 " +
+                "없습니다. 회사 컴퓨터에서는 한 번 더 생각하세요. 회사의 규칙이 적용됩니다."
         )
     }
 }
 
-// 0 -> "midnight", 7 -> "7 AM", 12 -> "noon", 22 -> "10 PM"
+// 0 -> "midnight", 7 -> "7 AM", 12 -> "noon", 22 -> "10 PM" (used in the English weather text)
 fun hourLabel(hour: Int) = when {
     hour == 0 -> "midnight"
     hour < 12 -> "$hour AM"
@@ -1226,63 +1356,71 @@ fun hourLabel(hour: Int) = when {
     else -> "${hour - 12} PM"
 }
 
+// The Korean day-time label for the settings screen: 0 -> 자정, 7 -> 오전 7시, 12 -> 정오, 22 -> 오후 10시
+fun hourLabelKo(hour: Int) = when {
+    hour == 0 -> "자정"
+    hour < 12 -> "오전 ${hour}시"
+    hour == 12 -> "정오"
+    else -> "오후 ${hour - 12}시"
+}
+
 @Composable
 fun AboutPage() {
-    SettingTitle("Orbit", "An open-source AI desk companion. Your phone is its face.")
+    SettingTitle("Orbit", "오픈소스 AI 책상 친구. 휴대폰이 얼굴입니다.")
     Text("Made by Mike Warren (dinosaurmike) and contributors · MIT license", color = Muted)
     Text("github.com/dinosaurmike/Orbit", color = Accent)
     Text(
-        "Version ${BuildConfig.VERSION_NAME}",
+        "버전 ${BuildConfig.VERSION_NAME}",
         color = Muted
     )
 
-    SettingTitle("Gestures", "On the eyes screen:")
-    Text("•  Tap: start or end a conversation", color = Color.White)
-    Text("••  Double-tap: sleep or wake (it wakes by itself when it sees you come back)", color = Color.White)
-    Text("—  Long-press: open these settings", color = Color.White)
-    Text("Stroke across the eyes: it purrs", color = Color.White)
-    Text("Hand gestures (if on): wave, thumbs up/down, ✌, 🤟, and a finger up for \"shh\"", color = Color.White)
+    SettingTitle("손동작", "눈 화면에서:")
+    Text("•  탭: 대화 시작 또는 끝내기", color = Color.White)
+    Text("••  두 번 탭: 잠자기 또는 깨우기 (사람이 돌아오면 스스로 깨어납니다)", color = Color.White)
+    Text("—  길게 누르기: 이 설정 열기", color = Color.White)
+    Text("눈 위를 쓰다듬기: 골골거립니다", color = Color.White)
+    Text("손동작 (켜면): 손 흔들기, 좋아요/싫어요, ✌, 🤟, 입에 손가락(\"쉿\")", color = Color.White)
 
-    SettingTitle("Things you can say", "During a conversation:")
-    Text("\"Goodnight\" or \"go to sleep\": sleep (microphone off; it wakes when you come back)", color = Color.White)
-    Text("\"Privacy mode\": camera and microphone fully off until you double-tap", color = Color.White)
-    Text("\"Bye\" or \"that's all\": stop listening", color = Color.White)
-    Text("\"Louder\" / \"quieter\": change its volume", color = Color.White)
-    Text("\"Remind me in 20 minutes to…\" / \"set a 5 minute timer\": it chimes and tells you", color = Color.White)
-    Text("\"What's on my desk?\": it looks down (tilts its head if the neck is connected)", color = Color.White)
-    Text("\"What do you think of this?\": it turns to your computer screen and looks", color = Color.White)
-    Text("\"Find my screen\": it looks around for your computer screen (needs the neck)", color = Color.White)
-    Text("\"Help me focus for 25 minutes\": calm, quiet company and a celebration at the end", color = Color.White)
-    Text("\"This is Sarah\": it learns her face (with Know who's who on)", color = Color.White)
-    Text("\"What did we do this week?\": a little recap", color = Color.White)
-    Text("\"My birthday is…\": it'll celebrate", color = Color.White)
-    Text("\"Hi Orby\" or \"Hey Orbit\": either name works", color = Color.White)
-    Text("\"Don't say hi when I come back\": turn the greeting off (or back on)", color = Color.White)
+    SettingTitle("할 수 있는 말", "대화 중:")
+    Text("\"잘 자\" 또는 \"자라\": 잠자기 (마이크 꺼짐, 돌아오면 깨어납니다)", color = Color.White)
+    Text("\"privacy mode\"(프라이버시 모드): 두 번 탭할 때까지 카메라와 마이크 완전 끄기", color = Color.White)
+    Text("\"잘 가\" 또는 \"그만\": 듣기 멈추기", color = Color.White)
+    Text("\"더 크게\" / \"더 작게\": 볼륨 조절", color = Color.White)
+    Text("\"20분 뒤에 … 알려 줘\" / \"5분 타이머\": 소리로 알려 줍니다", color = Color.White)
+    Text("\"내 책상에 뭐 있어?\": 아래를 봅니다 (목이 연결되어 있으면 고개를 숙입니다)", color = Color.White)
+    Text("\"이거 어때?\": 컴퓨터 화면 쪽으로 돌아봅니다", color = Color.White)
+    Text("\"내 화면 찾아\": 컴퓨터 화면을 둘러봅니다 (목 필요)", color = Color.White)
+    Text("\"25분 집중 도와줘\": 차분하고 조용히 곁을 지키고 끝나면 축하합니다", color = Color.White)
+    Text("\"이건 사라야\": 얼굴을 익힙니다 (누가 누구인지 알기가 켜져 있을 때)", color = Color.White)
+    Text("\"이번 주에 뭐 했지?\": 짧게 되돌아봅니다", color = Color.White)
+    Text("\"내 생일은 …\": 축하해 줍니다", color = Color.White)
+    Text("\"하이 오비\" 또는 \"헤이 오빗\": 둘 다 됩니다", color = Color.White)
+    Text("\"돌아오면 인사하지 마\": 인사를 끄거나 다시 켭니다", color = Color.White)
 
-    SettingTitle("Privacy", "What stays on the phone and what doesn't.")
+    SettingTitle("개인정보", "휴대폰에 남는 것과 남지 않는 것.")
     Text(
-        "Asleep, it only checks for a face once a second, on the phone, to wake when you come " +
-            "back; the microphone is off. Say \"privacy mode\" to switch the camera off too.",
+        "잠자는 동안에는 1초에 한 번, 휴대폰 안에서 얼굴만 확인해 돌아오면 깨어납니다. 마이크는 " +
+            "꺼져 있습니다. \"privacy mode\"라고 말하면 카메라도 끕니다.",
         color = Color.White
     )
-    Text("Face tracking happens entirely on this phone; camera images never leave it.", color = Color.White)
+    Text("얼굴 추적은 전부 이 휴대폰 안에서만 하며 카메라 영상은 밖으로 나가지 않습니다.", color = Color.White)
     Text(
-        "Your voice is sent to Google's Gemini only during a conversation (after you tap).",
-        color = Color.White
-    )
-    Text(
-        "Photos are only taken when you ask it to look (or once a day when you arrive, if " +
-            "you switch on \"Notice things\"), one at a time, and sent to Gemini.",
+        "음성은 대화 중에만(탭한 뒤) Google의 Gemini로 전송됩니다.",
         color = Color.White
     )
     Text(
-        "Your computer screen is only seen when you ask (with Orbit Desk set up), one picture " +
-            "at a time; the computer lists every look and can pause sharing.",
+        "사진은 물어볼 때만 찍고(또는 \"눈에 띄는 것\"을 켜면 하루 한 번 다가올 때), 한 장씩 " +
+            "Gemini로 보냅니다.",
         color = Color.White
     )
     Text(
-        "Memory notes are stored on this phone and sent to Gemini at the start of each " +
-            "conversation. See or wipe them on the Privacy page.",
+        "컴퓨터 화면은 물어볼 때만(Orbit Desk 설정 시) 한 장씩 봅니다. 컴퓨터에서 모든 조회를 볼 수 " +
+            "있고 공유를 멈출 수 있습니다.",
+        color = Color.White
+    )
+    Text(
+        "기억 메모는 이 휴대폰에 저장되고 대화가 시작될 때 Gemini로 전송됩니다. 개인정보 페이지에서 " +
+            "보거나 지울 수 있습니다.",
         color = Color.White
     )
 }
@@ -1308,24 +1446,24 @@ private fun NeckUpdate(link: NeckLink) {
     if (!link.connected && message.isEmpty()) return
     val bundled = link.bundledVersion()
     Text(
-        "Neck firmware: " + (if (firmware > 0) "version $firmware" else "checking…") +
+        "목 펌웨어: " + (if (firmware > 0) "버전 $firmware" else "확인 중…") +
             when {
                 bundled == 0 -> ""
-                bundled > firmware -> "  ·  version $bundled is ready to install"
-                else -> "  ·  up to date"
+                bundled > firmware -> "  ·  버전 $bundled 설치 준비됨"
+                else -> "  ·  최신"
             },
         color = Muted, fontSize = 14.sp
     )
     if (link.bundledNote.isNotEmpty()) Text(link.bundledNote, color = Muted, fontSize = 13.sp)
     if (firmware == 1 && bundled > 1) {
         Text(
-            "This first version can't update over Bluetooth: flash version $bundled once with the USB " +
-                "cable (neck/NECK_SETUP.md), then later updates come from here.",
+            "첫 버전은 Bluetooth로 업데이트할 수 없습니다. USB 케이블로 버전 ${bundled}을(를) 한 번 올린 " +
+                "뒤(neck/NECK_SETUP.md)부터는 여기서 업데이트합니다.",
             color = Muted, fontSize = 14.sp
         )
     }
     if (available) {
-        Button(onClick = { link.update() }) { Text("Update the neck (about a minute)") }
+        Button(onClick = { link.update() }) { Text("목 업데이트 (약 1분)") }
     }
     if (updating) {
         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
@@ -1355,21 +1493,21 @@ private fun VoiceDirectionTest(voice: VoiceDirection, settings: Settings) {
         }
     }
     SettingTitle(
-        "Turn toward voices (test)",
-        "Can this phone tell which way a voice comes from? Start, then talk or clap from your left, " +
-            "straight ahead and your right (an arm's length away or more). The dot should follow you. " +
-            "The usual microphone (and the wake word) pauses while this runs."
+        "소리 방향으로 고개 돌리기 (테스트)",
+        "이 휴대폰이 소리 방향을 알 수 있을까요? 시작을 누르고 왼쪽, 정면, 오른쪽(팔 길이 이상 떨어져서)에서 " +
+            "말하거나 손뼉을 쳐 보세요. 점이 따라와야 합니다. 테스트 중에는 평소 마이크(와 호출어)가 " +
+            "잠시 멈춥니다."
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Button(onClick = { if (running) voice.stop() else voice.start() }) { Text(if (running) "Stop" else "Start the test") }
+        Button(onClick = { if (running) voice.stop() else voice.start() }) { Text(if (running) "멈추기" else "테스트 시작") }
         if (running) Text(status, color = Muted, fontSize = 14.sp)
     }
     if (running) {
         Text(
             when (stereo) {
-                null -> "Checking for real stereo… make some sound"
-                true -> "✓ Real stereo: the two sides hear differently"
-                false -> "✗ Both sides are identical: this phone can't tell direction this way"
+                null -> "진짜 스테레오 확인 중… 소리를 내 보세요"
+                true -> "✓ 진짜 스테레오: 양쪽이 다르게 듣습니다"
+                false -> "✗ 양쪽이 똑같습니다: 이 휴대폰은 이 방식으로 방향을 알 수 없습니다"
             },
             color = if (stereo == false) Color(0xFFFF8A80) else Accent, fontSize = 14.sp
         )
@@ -1383,11 +1521,11 @@ private fun VoiceDirectionTest(voice: VoiceDirection, settings: Settings) {
             drawRect(Accent.copy(alpha = 0.5f), Offset(0f, size.height - 3.dp.toPx()), Size(size.width * level, 3.dp.toPx()))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("your left", color = Muted, fontSize = 12.sp)
-            Text("your right", color = Muted, fontSize = 12.sp)
+            Text("왼쪽", color = Muted, fontSize = 12.sp)
+            Text("오른쪽", color = Muted, fontSize = 12.sp)
         }
     }
-    SwitchSetting("Swap left and right", "If the dot goes the opposite way from you.", settings.voiceFlip) {
+    SwitchSetting("좌우 바꾸기", "점이 반대 방향으로 가면 켜세요.", settings.voiceFlip) {
         settings.voiceFlip = it
     }
 }

@@ -90,7 +90,11 @@ class OrbitSourceTest(unittest.TestCase):
         self.assertRegex(self.src.model, r"^gemini-")
         self.assertTrue(self.src.voice)
         self.assertIn("Friendly", self.src.personalities)
-        self.assertIn("desktop companion", self.src.default_personality)
+        self.assertIn("Guide", self.src.personalities)
+        # The default personality is the generic Korean visitor guide: polite, grounded in the
+        # on-phone guide, and clear about emergencies and declining unsafe requests.
+        for phrase in ("존댓말", "search_knowledge", "119", "불이 났어요", "쓰러졌어요", "거절"):
+            self.assertIn(phrase, self.src.default_personality)
         for e in ("happy", "nod", "wink", "shake_head"):
             self.assertIn(e, self.src.expressions)
 
