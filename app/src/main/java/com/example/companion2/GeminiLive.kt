@@ -47,6 +47,10 @@ const val GUIDE_RULE = "When the person asks about this place or what you can he
     "hours, location, entrance, parking, floors, restroom, elevator, fees, closed days, booking, or " +
     "\"뭐 할 수 있어?\" — always call search_knowledge before answering, even if they say only one " +
     "short Korean word like \"요금\" or \"휴무\" or a short question like \"몇 시까지 해요?\". " +
+    "The same goes for route questions like \"정문에서 516호 가는법\" (\"A에서 B 가는 법\", how do I " +
+    "get from A to B): call search_knowledge first; it returns the pages for the origin, the " +
+    "destination and any elevator or floor guidance. Combine only those returned pages into short " +
+    "step-by-step directions, and never invent rooms, floors, turns or passages they do not mention. " +
     "Never ask them back or say you don't know before the lookup has answered. Answer only from " +
     "what it returns; if found is false, follow its instruction exactly. In an emergency (fire, " +
     "medical emergency, someone hurt), don't call it: tell them to call 119 and the front desk right away."
@@ -722,7 +726,9 @@ class GeminiLive(
                 "search_knowledge",
                 "Look up the facility's own guide pages stored on this phone before answering anything " +
                     "about them: what you can help with, opening hours, location, entrance, parking, " +
-                    "floors, restroom, elevator, fees, closed days, booking, or notices. Always call it " +
+                    "floors, restroom, elevator, fees, closed days, booking, notices, or how to get " +
+                    "from one place to another (for example \"정문에서 516호 가는법\"), which may return " +
+                    "the origin, destination and floor-connection pages together. Always call it " +
                     "before asking a question back or saying you don't know — even when the person says " +
                     "only one short Korean noun (for example \"요금\", \"휴무\", \"주차\", \"입구\", " +
                     "\"예약\", \"층수\"), a short time or help question (\"몇 시까지 해요?\", " +
@@ -734,7 +740,7 @@ class GeminiLive(
                 JSONObject().put(
                     "query",
                     JSONObject().put("type", "string")
-                        .put("description", "The question as the person said it, e.g. \"주차\", \"화장실 몇 층\" or \"몇 시까지 해요?\".")
+                        .put("description", "The question as the person said it, e.g. \"주차\", \"화장실 몇 층\", \"몇 시까지 해요?\" or \"정문에서 516호 가는법\".")
                 )
             )
         )

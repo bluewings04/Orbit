@@ -24,6 +24,10 @@ object KnowledgeMatcher {
 
     const val DEFAULT_LIMIT = 3
 
+    // A route answer comes from several pages (origin, destination and a floor connection), so a
+    // route lookup may return more than the usual three
+    const val ROUTE_LIMIT = 5
+
     // At least this share of the question's meaningful words has to be found in a page...
     private const val MIN_COVERAGE = 0.6
     // ...and the match has to be worth something (a single short word like "주차" still counts)
@@ -51,6 +55,24 @@ object KnowledgeMatcher {
         "안녕", "안녕하세", "안녕하세요", "안녕하십니까", "하이", "헬로", "hello", "hi",
         "사요", "파나요", "대요", "줘"
     )
+
+    // Route words: "정문에서 516호 가는법" only asks how to get somewhere. They are never looked
+    // up as topics, and together with "에서" they mark the question as a route lookup
+    // (longer forms like "가는법좀" or "가는길에" are caught by the prefix check too)
+    private val ROUTE_WORDS = setOf(
+        "가는법", "가는길", "가는방법", "가는", "가려면", "가고", "갈래", "갈때", "가야", "가면",
+        "이동", "경로", "출발", "도착", "방법", "길찾기", "길안내", "길", "부터",
+        "찾아가", "찾아가는", "찾아가기", "걸어가", "걸어가서", "걸어서",
+        "거쳐", "거쳐서", "지나", "지나서", "들렀다", "들러",
+        "어떻게", "어떻게가", "어떻게가요", "가나", "가나요", "가요"
+    )
+
+    // A destination particle right after "에서" ("정문에서 516호로", "…까지", "…쪽", "…에")
+    private val DESTINATION_PARTICLES = listOf("까지", "로", "쪽", "에")
+
+    // A floor or room number in a route question: the answer may need the elevator or stairs page
+    private val FLOOR_OR_ROOM = Regex("\\d+층|\\d{3,4}호")
+    private val CONNECTOR_WORDS = listOf("엘리베이터", "계단")
 
     // Korean particles and endings that hang off the end of a word ("주차장은", "몇층이에요")
     private val SUFFIXES = listOf(
@@ -152,15 +174,47 @@ object KnowledgeMatcher {
     private fun tokensOf(text: String): List<String> =
         applyPhrases(clean(text)).split(' ').filter { it.isNotEmpty() }.map { canonical(stripParticles(it)) }
 
+    // A route word, also when something is still attached to it ("가는법좀", "어떻게가요")
+    private fun isRouteWord(token: String): Boolean =
+        token in ROUTE_WORDS ||
+            ROUTE_WORDS.any { it.length >= 2 && token.length > it.length && token.startsWith(it) }
+
+    private fun isDirectionWord(raw: String): Boolean {
+        if (raw in ROUTE_WORDS) return true
+        return isRouteWord(canonical(stripParticles(raw)))
+    }
+
     // The question's meaningful words, in order and without repeats. "주타장 있어?" → "주차"
     private fun queryTokens(query: String): List<String> {
         val wanted = LinkedHashSet<String>()
         for (token in tokensOf(query)) {
             if (token.length < 2) continue  // one-letter words ("좀", "뭐") never carry a lookup
-            if (token in STOPWORDS) continue
+            if (token in STOPWORDS || isRouteWord(token)) continue
             wanted.add(token)
         }
         return wanted.toList()
+    }
+
+    // "정문에서 516호 가는법" → "정문" to "516호 가는법": a question about getting from one place
+    // to another, when both sides name something the guide might have. Any other question is null.
+    private fun routeParts(query: String): Pair<String, String>? {
+        val cleaned = clean(query)
+        val at = cleaned.indexOf("에서")
+        if (at <= 0) return null
+        val origin = cleaned.substring(0, at).trim()
+        val destination = cleaned.substring(at + "에서".length).trim()
+        if (origin.isEmpty() || destination.isEmpty()) return null
+        val originTokens = queryTokens(origin)
+        val destinationTokens = queryTokens(destination)
+        // "어디에서 …" or "…에서 뭐 해요" names no two places, so it is no route
+        if (originTokens.isEmpty() || destinationTokens.isEmpty()) return null
+        val words = destination.split(' ').filter { it.isNotEmpty() }
+        val asksHowToGetThere = words.any { isDirectionWord(it) }
+        // "정문에서 516호까지": a destination particle is enough when the destination is one word
+        val namesDestination = destinationTokens.size == 1 &&
+            words.any { word -> DESTINATION_PARTICLES.any { word.endsWith(it) } }
+        if (!asksHowToGetThere && !namesDestination) return null
+        return origin to destination
     }
 
     // The normalized question, for logs and tests: "주타장 있어?" → "주차"
@@ -169,6 +223,36 @@ object KnowledgeMatcher {
     // The best pages for the question, or none when nothing stored really answers it
     fun search(query: String, entries: List<KnowledgeEntry>, limit: Int = DEFAULT_LIMIT): List<KnowledgeEntry> {
         if (entries.isEmpty()) return emptyList()
+        routeParts(query)?.let { (origin, destination) -> return searchRoute(origin, destination, entries) }
+        return searchDirect(query, entries, limit)
+    }
+
+    // A route ("A에서 B 가는법") is answered from the origin page, the destination page and, when a
+    // floor or room number is named, the elevator or stairs page. If the destination itself is not
+    // in the guide nothing is returned: the origin page alone must never look like directions to a
+    // room the guide does not have.
+    private fun searchRoute(origin: String, destination: String, entries: List<KnowledgeEntry>): List<KnowledgeEntry> {
+        val destinationMatches = searchDirect(destination, entries, ROUTE_LIMIT)
+        if (destinationMatches.isEmpty()) return emptyList()
+        val found = LinkedHashSet<KnowledgeEntry>()
+        found.addAll(searchDirect(origin, entries, 1))
+        val needsConnector = (queryTokens(origin) + queryTokens(destination)).any { FLOOR_OR_ROOM.containsMatchIn(it) }
+        // Keep one place free for the connector page before filling the rest with destination pages
+        val reservedForConnector = if (needsConnector) 1 else 0
+        val roomForDestination = (ROUTE_LIMIT - found.size - reservedForConnector).coerceAtLeast(1)
+        found.addAll(destinationMatches.take(roomForDestination))
+        if (needsConnector) {
+            for (word in CONNECTOR_WORDS) {
+                if (found.size >= ROUTE_LIMIT) break
+                val connector = searchDirect(word, entries, 1).firstOrNull() ?: continue
+                found.add(connector)
+            }
+        }
+        return found.take(ROUTE_LIMIT)
+    }
+
+    // One question against the pages, without route splitting
+    private fun searchDirect(query: String, entries: List<KnowledgeEntry>, limit: Int): List<KnowledgeEntry> {
         val wanted = queryTokens(query)
         if (wanted.isEmpty()) return emptyList()
         // With a real topic in the question, only those topics have to be covered
