@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var gestures: Gestures
     private lateinit var people: People
     private lateinit var calendar: DayCalendar
+    private lateinit var knowledge: KnowledgeStore
     private val music = MusicSense()
     // Quick spoken replies to its name ("Yes?"), recorded once in Orbit's voice
     private val replies by lazy { VoiceSamples(applicationContext) }
@@ -164,6 +165,8 @@ class MainActivity : ComponentActivity() {
         // The detailed log of recent conversations (Settings → Privacy), kept on the phone
         ConvoLog.init(filesDir)
         ConvoLog.enabled = settings.convoLogOn
+        // Guide pages kept on this phone; empty until pages are added
+        knowledge = KnowledgeStore(this)
         // Test builds may fall back to your own key from local.properties; published builds never do
         gemini = GeminiLive(
             settings,
@@ -256,6 +259,8 @@ class MainActivity : ComponentActivity() {
                 weather.report(args.optString("when", "now"))
             }
         }
+        // Guide pages kept on this phone (Orbit_응대자료): answers only from what's stored there
+        gemini.onKnowledgeSearch = { query -> knowledge.formatSearchResponse(query) }
         handleLink(intent)
         lifecycleScope.launch {
             var last = System.nanoTime()
@@ -442,7 +447,7 @@ class MainActivity : ComponentActivity() {
                 } else if (showSettings) {
                     SettingsScreen(
                         settings, mic, gemini, wake, life, neck, heat, sounds, weather, desk, peers,
-                        gestures, people, calendar, player,
+                        gestures, people, calendar, knowledge, player,
                         onHatch = {
                             closeSettings()
                             hatch(replay = true)

@@ -40,6 +40,9 @@ const val MAX_MEMORY_NOTES = 80
 // Weather tools (handled by Weather through MainActivity)
 val WEATHER_TOOLS = setOf("get_weather", "set_location")
 
+// Guide lookup tool (handled by KnowledgeStore through MainActivity)
+val KNOWLEDGE_TOOLS = setOf("search_knowledge")
+
 val MUSIC_TOOLS = setOf("play_music", "play_radio", "play_sounds", "music", "now_playing", "music_sleep_timer")
 
 const val TAP_HINT = "•  talk      ••  sleep      —  settings"
