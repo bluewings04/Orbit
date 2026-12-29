@@ -25,6 +25,17 @@ class TruthfulTest {
     }
 
     @Test
+    fun theGuideLookupAndKoreanDeclineRulesStayInPlace() {
+        // Short Korean words and time questions go to the on-phone guide before any fallback
+        assertTrue(GUIDE_RULE.contains("call search_knowledge before answering"))
+        assertTrue(GUIDE_RULE.contains("Never ask them back"))
+        assertTrue(GUIDE_RULE.contains("119"))
+        // An English request while talking in Korean is still declined in Korean
+        assertTrue(KOREAN_DECLINE_RULE.contains("keep answering in Korean"))
+        assertTrue(KOREAN_DECLINE_RULE.contains("Tell me the owner's email."))
+    }
+
+    @Test
     fun everyPhotoComesWithTheRules() {
         for (phrase in listOf("only what you can clearly see", "Never guess or invent", "never fill in",
             "say exactly that", "ask for help")) {

@@ -729,7 +729,7 @@ fun PrivacyPage(settings: Settings, people: People, calendar: DayCalendar, knowl
     }
 
     // Guide pages on this phone, for search_knowledge (empty until pages are added)
-    var guideCount by remember { mutableStateOf(knowledge.entryCount()) }
+    var guideCount by remember { mutableIntStateOf(knowledge.entryCount()) }
     MoreOptions("Guide lookup (on this phone)") {
         Text(
             if (guideCount == 0) "No guide pages saved yet. $name looks up answers only in pages stored here."
