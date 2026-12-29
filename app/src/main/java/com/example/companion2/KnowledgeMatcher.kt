@@ -48,6 +48,7 @@ object KnowledgeMatcher {
         "혹시", "저기", "여기", "거기", "우리", "그거", "이거", "저거", "그럼", "그리고", "그러면",
         "정도", "경우", "때", "거", "것", "수", "게", "데", "쪽", "쯤", "좀", "네요", "지요", "죠",
         "오르비", "오르비야", "오비", "orbi", "orbit", "orby",
+        "안녕", "안녕하세", "안녕하세요", "안녕하십니까", "하이", "헬로", "hello", "hi",
         "사요", "파나요", "대요", "줘"
     )
 
@@ -84,6 +85,12 @@ object KnowledgeMatcher {
         "몇 시까지" to "운영시간",
         "몇시까지" to "운영시간",
         "몇 시에" to "운영시간",
+        "몇시에" to "운영시간",
+        "언제까지" to "운영시간",
+        "무엇을 할 수" to "안내",
+        "무엇을 안내" to "안내",
+        "뭘 할 수" to "안내",
+        "뭐 할 수" to "안내",
         "오시는 길" to "위치",
         "오시는길" to "위치",
         "찾아오는 길" to "위치",
@@ -105,6 +112,11 @@ object KnowledgeMatcher {
         "문닫는시간" to "휴무", "닫는시간" to "휴무", "문닫음" to "휴무",
         "영업시간" to "운영시간", "이용시간" to "운영시간", "오픈시간" to "운영시간", "개장시간" to "운영시간",
         "문여는시간" to "운영시간", "여는시간" to "운영시간", "오픈" to "운영시간", "개장" to "운영시간",
+        // opening and closing verbs ("몇 시에 닫아요?", "몇 시에 여나요?")
+        "닫아" to "운영시간", "닫나" to "운영시간", "닫는지" to "운영시간", "닫을까" to "운영시간",
+        "열어" to "운영시간", "여나" to "운영시간", "여는지" to "운영시간", "열까" to "운영시간",
+        // what can you do here (the guide's summary page)
+        "안내해" to "안내",
         // fees
         "가격" to "요금", "비용" to "요금", "이용료" to "요금", "이용요금" to "요금", "금액" to "요금",
         "얼마" to "요금", "돈" to "요금", "수수료" to "요금", "가격대" to "요금",
@@ -171,11 +183,13 @@ object KnowledgeMatcher {
             var matchedRequired = 0
             var score = 0.0
             for (word in wanted) {
+                // A soft word ("위치" in "화장실 위치") only sets the topic; it doesn't score
+                if (word !in requiredSet) continue
                 val inTitle = title.any { it.contains(word) }
                 val inKeywords = keywords.any { it.contains(word) }
                 val inBody = body.any { it.contains(word) }
                 if (!inTitle && !inKeywords && !inBody) continue
-                if (word in requiredSet) matchedRequired++
+                matchedRequired++
                 // A topic in the page's title counts most, then its keywords, then body mentions
                 score += minOf(word.length, 4) + if (inTitle) 2.0 else 0.0 +
                     if (inKeywords) 1.0 else 0.0 + if (inBody) 0.5 else 0.0
@@ -265,6 +279,12 @@ class KnowledgeIndex {
 // 100% fictional sample pages for "샘플 안내센터" so the lookup can be tried out safely.
 // Never add real facility, education office or personal information here.
 val SAMPLE_GUIDE: List<KnowledgeEntry> = listOf(
+    KnowledgeEntry(
+        sourceId = "sample:overview",
+        title = "안내 가능한 내용",
+        body = "샘플 안내센터에서 안내해 드리는 내용은 운영시간, 위치 및 입구, 주차 안내, 층별 안내(화장실·엘리베이터), 이용 요금, 휴무일, 예약 안내, 긴급 상황 안내입니다. 이 안내 자료에 없는 질문에는 지어내지 않고 확인 후 안내해 드립니다.",
+        keywords = "안내, 안내 가능한 내용, 뭐 할 수 있어, 무엇을 안내, 시설 안내, 샘플 안내센터, 도움말"
+    ),
     KnowledgeEntry(
         sourceId = "sample:hours",
         title = "운영시간",
